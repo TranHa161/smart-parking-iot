@@ -84,11 +84,20 @@ export class RegisterComponent {
       this.error = 'Mật khẩu xác nhận không khớp.';
       return;
     }
-    const result = this.auth.register(this.name.trim(), this.email.trim(), this.phone.trim(), this.password);
-    if (!result.ok) {
-      this.error = result.message;
-      return;
-    }
-    this.router.navigateByUrl('/login');
+   
+    this.auth.register(
+      this.name.trim(),
+      this.email.trim(),
+      this.phone.trim(),
+      this.password
+    ).subscribe({
+      next: () => {
+        this.router.navigateByUrl('/login');
+      },
+      error: (err) => {
+        this.error = err.error?.detail || 'Đăng ký thất bại.';
+      }
+    });
+
   }
 }

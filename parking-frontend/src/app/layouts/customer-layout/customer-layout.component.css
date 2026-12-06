@@ -1,0 +1,239 @@
+
+:host {
+  display: block;
+  min-height: 100vh;
+}
+
+.customer-layout {
+  display: flex;
+  min-height: 100vh;
+  background: #fff;
+}
+
+.customer-sidebar {
+  width: 250px;
+  min-width: 250px;
+  min-height: 100vh;
+  padding: 25px 16px;
+  background: #fff;
+  border-right: 1px solid #e8ebef;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px 35px;
+  color: #263445;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.brand-logo {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  background: #263445;
+  color: #fff;
+  border-radius: 9px;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sidebar-nav a {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 12px;
+  color: #647080;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background .2s, color .2s;
+}
+
+.sidebar-nav a i {
+  width: 20px;
+  font-size: 17px;
+}
+
+.sidebar-nav a:hover {
+  background: #f3f5f7;
+  color: #263445;
+}
+
+.sidebar-nav a.active {
+  background: #edf0f3;
+  color: #263445;
+  font-weight: 700;
+}
+
+.customer-main {
+  flex: 1;
+  min-width: 0;
+  background: #fff;
+}
+
+@media (max-width: 768px) {
+  .customer-sidebar {
+    width: 68px;
+    min-width: 68px;
+    padding: 20px 8px;
+  }
+
+  .sidebar-brand {
+    justify-content: center;
+    padding: 0 0 30px;
+  }
+
+  .sidebar-brand > span {
+    display: none;
+  }
+
+  .sidebar-nav a {
+    justify-content: center;
+    padding: 13px 8px;
+  }
+
+  .sidebar-nav a span {
+    display: none;
+  }
+
+  .sidebar-nav a i {
+    width: auto;
+  }
+}
+
+/* ==========================
+   REALTIME CONNECTION
+   ========================== */
+
+.customer-realtime {
+  margin: 24px 12px 16px;
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.realtime-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.realtime-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.realtime-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.realtime-dot.connected {
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, .12);
+}
+
+.realtime-dot.connecting {
+  background: #d97706;
+  animation: realtime-pulse 1.5s infinite;
+}
+
+.realtime-dot.disconnected {
+  background: #dc2626;
+}
+
+.realtime-description {
+  margin: 10px 0 0;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.reconnect-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: white;
+  color: #334155;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.reconnect-button:hover {
+  background: #f1f5f9;
+}
+
+.realtime-warning {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 20px;
+  padding: 12px 16px;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.realtime-warning i {
+  flex-shrink: 0;
+}
+
+@keyframes realtime-pulse {
+
+  0%, 100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: .4;
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .realtime-dot.connecting {
+    animation: none;
+  }
+
+}
+
+@media (max-width: 600px) {
+
+  .realtime-warning {
+    margin: 12px;
+  }
+
+}

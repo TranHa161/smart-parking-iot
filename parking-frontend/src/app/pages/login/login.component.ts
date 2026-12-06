@@ -5,14 +5,13 @@ import { Router, RouterLink } from '@angular/router';
 import { InputTextModule } from 'primeng/inputtext';
 import { PasswordModule } from 'primeng/password';
 import { ButtonModule } from 'primeng/button';
-import { MessageService } from 'primeng/api';
+
 import { AuthService } from '../../services/auth.service';
 
 @Component({
   selector: 'app-login',
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink, InputTextModule, PasswordModule, ButtonModule],
-  providers: [MessageService],
   template: `
     <div class="auth-wrap">
       <aside class="auth-art">
@@ -39,8 +38,21 @@ import { AuthService } from '../../services/auth.service';
             <label for="password">Mật khẩu</label>
             <p-password inputId="password" name="password" [(ngModel)]="password" [feedback]="false" [toggleMask]="true" placeholder="Nhập mật khẩu" autocomplete="current-password" />
           </div>
-          <div class="form-foot"><span><i class="pi pi-lock"></i> Tài khoản của bạn được bảo vệ</span><a routerLink="/register">Quên mật khẩu?</a></div>
-          <p-button type="submit" label="Đăng nhập" icon="pi pi-arrow-right" iconPos="right" styleClass="full-button" [disabled]="!email.trim() || !password"></p-button>
+          <div class="form-foot">
+            <span>
+              <i class="pi pi-lock"></i>
+              Tài khoản của bạn được bảo vệ
+            </span>
+          </div>
+          <p-button
+            type="submit"
+            label="Đăng nhập"
+            icon="pi pi-arrow-right"
+            iconPos="right"
+            styleClass="full-button"
+            [loading]="loading"
+            [disabled]="loading || !email.trim() || !password"
+          ></p-button>
           <p class="error-text" *ngIf="error">{{ error }}</p>
           <div class="auth-bottom">Chưa có tài khoản? <a routerLink="/register"><b>Tạo tài khoản</b></a></div>
         </form>
@@ -48,19 +60,89 @@ import { AuthService } from '../../services/auth.service';
     </div>
   `
 })
+
 export class LoginComponent {
+
   email = '';
   password = '';
   error = '';
+  loading = false;
 
-  constructor(private auth: AuthService, private router: Router) {}
+  constructor(
+    private auth: AuthService,
+    private router: Router
+  ) {}
 
   submit(): void {
-    const result = this.auth.login(this.email.trim(), this.password);
-    if (!result.ok) {
-      this.error = result.message;
+
+    // Ngăn gửi nhiều request cùng lúc
+    if (this.loading) return;
+
+    this.error = '';
+
+    // Kiểm tra dữ liệu đầu vào
+    if (!this.email.trim() || !this.password) {
+      this.error = 'Vui lòng nhập email và mật khẩu.';
       return;
     }
-    this.router.navigateByUrl('/home');
+
+    this.loading = true;
+
+    // Gọi API đăng nhập
+    this.auth.login(
+      this.email.trim(),
+      this.password
+    ).subscribe({
+
+      next: response => {
+
+        this.loading = false;
+
+        // Kiểm tra trạng thái tài khoản
+        if (!response.user.is_active) {
+          this.auth.logout();
+          this.error = 'Tài khoản của bạn đã bị khóa.';
+          return;
+        }
+
+        // Điều hướng theo vai trò
+        switch (response.user.role) {
+
+          case 'admin':
+            this.router.navigateByUrl('/admin/dashboard');
+            break;
+
+          case 'guard':
+            this.router.navigateByUrl('/admin/check-in');
+            break;
+
+          case 'user':
+            this.router.navigateByUrl('/home');
+            break;
+
+          default:
+            this.auth.logout();
+            this.error = 'Vai trò tài khoản không hợp lệ.';
+        }
+      },
+
+      error: err => {
+
+        this.loading = false;
+
+        if (err.status === 0) {
+          this.error = 'Không thể kết nối đến máy chủ.';
+          return;
+        }
+
+        const detail = err.error?.detail;
+
+        this.error = typeof detail === 'string'
+          ? detail
+          : 'Đăng nhập thất bại. Vui lòng kiểm tra thông tin.';
+      }
+
+    });
   }
 }
+

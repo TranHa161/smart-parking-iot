@@ -21,6 +21,7 @@ class MQTTService:
     def __init__(self):
         self.client: Optional[mqtt.Client] = None
         self.is_connected = False
+        self.connection_error: Optional[str] = None
         self.gateway_online = False
         self.gateway_last_seen = None
         self.last_scanned_uid: Optional[str] = None
@@ -45,6 +46,7 @@ class MQTTService:
                 self.client.username_pw_set(settings.MQTT_USERNAME, settings.MQTT_PASSWORD)
 
             self.client.on_connect = self._on_connect
+            self.client.on_connect_fail = self._on_connect_fail
             self.client.on_disconnect = self._on_disconnect
             self.client.on_message = self._on_message
 
@@ -56,6 +58,7 @@ class MQTTService:
             )
             self.client.loop_start()
         except Exception as e:
+            self.connection_error = "Không khởi động được MQTT client."
             logger.warning(f"Không thể kết nối MQTT Broker lúc này: {e}. Hệ thống vẫn chạy ở chế độ offline/giả lập.")
         self._start_usb_serial_bridge()
 
@@ -249,8 +252,14 @@ class MQTTService:
                 )
         await dispatch(events)
 
+    def _on_connect_fail(self, client, userdata):
+        self.connection_error = "Không mở được kết nối tới broker."
+        logger.warning("Không kết nối được tới MQTT broker %s:%s, đang thử lại",
+                       settings.MQTT_BROKER_HOST, settings.MQTT_BROKER_PORT)
+
     def _on_connect(self, client, userdata, flags, rc, properties=None):
         if rc == 0:
+            self.connection_error = None
             self.is_connected = True
             logger.info("✅ Đã kết nối thành công tới MQTT Broker!")
             # 1. Topic JSON (Simulator / API chuẩn)
@@ -260,10 +269,16 @@ class MQTTService:
             client.subscribe("parking/gate/up")
             client.subscribe("parking/gate/status")
         else:
+            self.connection_error = f"Broker từ chối kết nối ({rc})."
             logger.error(f"Kết nối MQTT Broker thất bại, mã lỗi rc={rc}")
 
     def _on_disconnect(self, client, userdata, disconnect_flags, reason_code, properties=None):
+        if self.is_connected:
+            self.connection_error = f"Mất kết nối tới broker ({reason_code})."
         self.is_connected = False
+        with self._serial_lock:
+            if not self._serial_fds:
+                self.gateway_online = False
         logger.warning(f"Bị mất kết nối với MQTT Broker (reason={reason_code})")
 
     def _on_message(self, client, userdata, msg):

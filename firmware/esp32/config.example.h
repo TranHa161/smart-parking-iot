@@ -7,7 +7,7 @@
 
 #define MQTT_HOST       "spark-hub.duckdns.org"
 #define MQTT_PORT       1883
-#define MQTT_USER       "parking-gw"
+#define MQTT_USER       "parking_gw"  // MQTT_USER trong .env tren EC2
 #define MQTT_PASS       "YOUR_MQTT_PASSWORD"
 #define MQTT_CLIENT_ID  "parking-gateway-1"
 

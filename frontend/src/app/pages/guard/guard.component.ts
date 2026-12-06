@@ -33,12 +33,16 @@ import { GatewayStatus, ParkingSessionItem, SessionStatus, SlotItem } from '../.
             <p class="lead">Quản lý cấp thẻ RFID (QR đặt trước / vãng lai), thu phí và điều khiển Barrier thời gian thực.</p>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <span class="session-badge" [style.background]="gatewayStatus?.mqtt_connected ? '#dcfce7' : '#fee2e2'" [style.color]="gatewayStatus?.mqtt_connected ? '#166534' : '#991b1b'">
-              MQTT: {{ gatewayStatus?.mqtt_connected ? 'Đã kết nối' : 'Offline' }}
-            </span>
-            <span class="session-badge" [style.background]="gatewayStatus?.gateway_online ? '#dcfce7' : '#fef3c7'" [style.color]="gatewayStatus?.gateway_online ? '#166534' : '#92400e'">
-              ESP32/STM32: {{ gatewayStatus?.gateway_online ? 'Online' : 'Chờ tín hiệu' }}
-            </span>
+            <ng-container *ngIf="gatewayStatus as gateway; else unknownStatus">
+              <span class="session-badge" [style.background]="gateway.mqtt_connected ? '#dcfce7' : '#fee2e2'" [style.color]="gateway.mqtt_connected ? '#166534' : '#991b1b'">
+                MQTT: {{ gateway.mqtt_connected ? 'Đã kết nối' : 'Offline' }}
+                <span *ngIf="!gateway.mqtt_connected && gateway.mqtt_error"> · {{ gateway.mqtt_error }}</span>
+              </span>
+              <span class="session-badge" [style.background]="gateway.gateway_online ? '#dcfce7' : '#fef3c7'" [style.color]="gateway.gateway_online ? '#166534' : '#92400e'">
+                ESP32/STM32: {{ gateway.gateway_online ? 'Online' : 'Chờ tín hiệu' }}
+              </span>
+            </ng-container>
+            <ng-template #unknownStatus><span class="session-badge">MQTT / ESP32: Chưa có trạng thái từ server</span></ng-template>
           </div>
         </div>
 
@@ -265,6 +269,7 @@ export class GuardComponent implements OnInit, OnDestroy {
   private mediaStream: MediaStream | null = null;
   private scanTimer?: ReturnType<typeof setInterval>;
   private wsSub?: Subscription;
+  private gatewayTimer?: ReturnType<typeof setInterval>;
 
   constructor(
     private bookingService: BookingService,
@@ -278,6 +283,8 @@ export class GuardComponent implements OnInit, OnDestroy {
     this.isAdmin = user?.role === 'admin';
     this.guardName = user?.name || 'Bảo vệ trực cổng';
     this.bookingService.connectStaffWebSocket();
+    this.refreshGatewayStatus();
+    this.gatewayTimer = setInterval(() => this.refreshGatewayStatus(), 15000);
     this.refreshAll();
     this.wsSub = this.bookingService.events$.subscribe((msg) => {
       if (msg.event === 'RFID_SCANNED') {
@@ -312,6 +319,7 @@ export class GuardComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    clearInterval(this.gatewayTimer);
     this.stopQrCamera();
     this.wsSub?.unsubscribe();
   }
@@ -413,16 +421,24 @@ export class GuardComponent implements OnInit, OnDestroy {
     }
   }
 
-  async refreshAll(manual = false): Promise<void> {
+  private async refreshGatewayStatus(): Promise<void> {
     try {
-      const [slots, sessions, gw] = await Promise.all([
+      this.gatewayStatus = await this.bookingService.getGatewayStatus();
+    } catch {
+      this.gatewayStatus = null;
+    }
+    this.cdr.markForCheck();
+  }
+
+  async refreshAll(manual = false): Promise<void> {
+    if (manual) this.refreshGatewayStatus();
+    try {
+      const [slots, sessions] = await Promise.all([
         this.bookingService.getSlots(),
         this.bookingService.getSessions(40, this.statusFilter),
-        this.bookingService.getGatewayStatus().catch(() => null),
       ]);
       this.slots = slots;
       this.sessions = sessions;
-      if (gw) this.gatewayStatus = gw;
       if (manual) {
         const nowStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
         this.bannerMessage = `Đã cập nhật dữ liệu mới nhất lúc ${nowStr}.`;

@@ -81,6 +81,7 @@ export interface Booking {
 
 export interface GatewayStatus {
   mqtt_connected: boolean;
+  mqtt_error?: string | null;
   gateway_online: boolean;
   gateway_last_seen?: string | null;
 }

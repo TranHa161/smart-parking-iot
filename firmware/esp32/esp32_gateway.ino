@@ -18,20 +18,6 @@
 #include <PubSubClient.h>
 #include "config.h"
 
-// ======================= CAU HINH: SUA CHO PHU HOP =======================
-const char*    WIFI_SSID = WIFI_SSID;
-const char*    WIFI_PASS = WIFI_PASS;
-
-const uint16_t MQTT_PORT = MQTT_PORT;
-const char* MQTT_HOST = MQTT_HOST;
-const char* MQTT_USER = MQTT_USER;
-const char* MQTT_PASS = MQTT_PASS;
-const char*    CLIENT_ID   = CLIENT_ID;
-
-const char*    TOPIC_UP     = TOPIC_UP;
-const char*    TOPIC_DOWN   = TOPIC_DOWN;
-const char*    TOPIC_STATUS = TOPIC_STATUS;
-
 #define UART_RX_PIN     16      // noi voi PA9  (TX STM32)
 #define UART_TX_PIN     17      // noi voi PA10 (RX STM32)
 #define UART_BAUD       115200
@@ -68,8 +54,11 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
 // ---------- Chuyen dong tu STM32 len server ----------
 void forwardLineToServer(const char* line) {
   if (mqtt.connected()) {
-    mqtt.publish(TOPIC_UP, line);
-    Serial.printf("[UP]   %s\n", line);
+    if (mqtt.publish(TOPIC_UP, line)) {
+      Serial.printf("[UP]   %s\n", line);
+    } else {
+      Serial.printf("[DROP] %s (MQTT publish failed)\n", line);
+    }
   } else {
     // Mat ket noi: bo dong nay. SLOTS duoc STM32 gui lai moi 1 s nen khong mat du lieu;
     // RFID bi bo -> STM32 se hien "SERVER TIMEOUT" sau 5 s.
@@ -104,7 +93,7 @@ void mqttTask() {
     lastMqttAttempt = now;
 
     Serial.print("[MQTT] connecting... ");
-    bool ok = mqtt.connect(CLIENT_ID,
+    bool ok = mqtt.connect(MQTT_CLIENT_ID,
                            MQTT_USER[0] ? MQTT_USER : nullptr,
                            MQTT_USER[0] ? MQTT_PASS : nullptr,
                            TOPIC_STATUS, 1, true, "offline");   // Last Will: offline

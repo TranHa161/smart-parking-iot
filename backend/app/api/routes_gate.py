@@ -32,6 +32,7 @@ async def get_gateway_status(_actor: User = Depends(require_staff)):
     """[Guard/Admin] Trạng thái kết nối MQTT Broker và mạch ESP32 Gateway."""
     return {
         "mqtt_connected": mqtt_service.is_connected,
+        "mqtt_error": mqtt_service.connection_error,
         "gateway_online": mqtt_service.gateway_online,
         "gateway_last_seen": (
             mqtt_service.gateway_last_seen.isoformat()

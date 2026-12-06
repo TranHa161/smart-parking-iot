@@ -1,4 +1,5 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 
 import {
@@ -8,6 +9,7 @@ import {
 } from '../../../models/parking.models';
 
 import { SlotService } from '../../../services/slot.service';
+import { WebSocketService } from '../../../services/websocket.service';
 
 @Component({
   selector: 'app-admin-parking-lots',
@@ -592,7 +594,12 @@ export class ParkingLotsComponent implements OnInit {
     sensor_id: ''
   };
 
-  constructor(private slotService: SlotService) {}
+  private destroyRef = inject(DestroyRef);
+
+  constructor(
+    private slotService: SlotService,
+    private websocketService: WebSocketService
+  ) {}
 
   // ==========================
   // LIFECYCLE
@@ -600,6 +607,18 @@ export class ParkingLotsComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadSlots();
+    this.setupRealtimeListeners();
+  }
+
+  private setupRealtimeListeners(): void {
+    this.websocketService
+      .on('SLOT_UPDATED')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.slotService.getSlots().subscribe({
+          next: (data) => this.slots.set(data)
+        });
+      });
   }
 
   // ==========================

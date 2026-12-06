@@ -44,7 +44,7 @@ type PaymentTab =
     FormsModule,
     RevenueReportComponent
   ],
-  
+
   template: `
     <div class="payments-page">
 
@@ -254,7 +254,7 @@ type PaymentTab =
       @if (loading()) {
         <p>Đang tải dữ liệu thanh toán...</p>
       }
-      
+
       @if (loadError()) {
 
         <div class="message error">
@@ -342,7 +342,7 @@ type PaymentTab =
                   </span>
 
                 </td>
-                
+
                 <td>
 
                   @if (
@@ -417,7 +417,7 @@ type PaymentTab =
       <div class="table-footer">
         {{ filteredPayments.length }} giao dịch
       </div>
-          
+
     }
 
       <!-- MODAL THANH TOÁN -->
@@ -2313,4 +2313,3 @@ export class PaymentsComponent implements OnInit {
   }
 
 }
-

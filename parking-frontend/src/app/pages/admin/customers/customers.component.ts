@@ -14,7 +14,7 @@ import { UserRole } from '../../../models/parking.models';
   selector: 'app-admin-customers',
   standalone: true,
   imports: [FormsModule],
-  
+
   template: `
     <div class="customers-page">
 
@@ -1035,4 +1035,3 @@ export class CustomersComponent implements OnInit {
     return fallback;
   }
 }
-

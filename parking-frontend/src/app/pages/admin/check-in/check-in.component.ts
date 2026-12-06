@@ -47,7 +47,7 @@ import {
   selector: 'app-admin-check-in',
   standalone: true,
   imports: [FormsModule],
-  
+
   template: `
     <div class="checkin-page">
 
@@ -164,7 +164,7 @@ import {
         <p>Đang tải dữ liệu...</p>
       }
 
-      
+
       @if (loadError()) {
 
         <div class="realtime-error">
@@ -270,7 +270,7 @@ import {
           </div>
 
           <div class="booking-actions">
-            
+
             <button
               class="confirm-button"
               [disabled]="
@@ -365,7 +365,7 @@ import {
           </div>
 
           <div class="booking-actions">
-            
+
             <button
               class="confirm-button"
               [disabled]="
@@ -2021,5 +2021,3 @@ export class CheckInComponent implements OnInit {
   }
 
 }
-
-

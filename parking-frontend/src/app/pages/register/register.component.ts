@@ -84,7 +84,7 @@ export class RegisterComponent {
       this.error = 'Mật khẩu xác nhận không khớp.';
       return;
     }
-   
+
     this.auth.register(
       this.name.trim(),
       this.email.trim(),

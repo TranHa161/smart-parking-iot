@@ -79,7 +79,7 @@ import {
         </p>
       }
 
-      
+
       <div class="realtime-information">
 
         <div class="realtime-status">
@@ -1735,4 +1735,3 @@ export class DashboardComponent implements OnInit {
   }
 
 }
-

@@ -256,7 +256,7 @@ import { environment } from '../../../../environments/environment';
         </p>
       }
 
-      
+
       @if (loadError()) {
 
         <div class="message error">
@@ -2067,4 +2067,3 @@ export class ParkingSessionsComponent implements OnInit {
   }
 
 }
-

@@ -34,8 +34,8 @@ cd ../frontend && npm ci && npx ng serve --proxy-config proxy.conf.json
 `frontend/proxy.conf.json` (tạo trong project Angular) để gọi API/WS khi dev:
 ```json
 {
-  "/api": { "target": "http://localhost:8000", "secure": false },
-  "/ws":  { "target": "ws://localhost:8000", "ws": true, "secure": false }
+  "/api/**": { "target": "http://localhost:8000", "secure": false },
+  "/ws/**":  { "target": "ws://localhost:8000", "ws": true, "secure": false }
 }
 ```
 Test MQTT local: `docker compose -f docker-compose.local.yml exec mosquitto mosquitto_pub -t test -m hello`.

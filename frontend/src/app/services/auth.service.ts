@@ -1,247 +1,218 @@
+
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
-import { BookingService } from './booking.service';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Observable, tap } from 'rxjs';
 
-export type UserRole = 'user' | 'guard' | 'admin';
+import { environment } from '../../environments/environment';
+import { UserRole } from '../models/parking.models';
 
-export interface SessionUser {
-  id?: number;
+export interface User {
+  id: number;
   name: string;
   email: string;
   phone: string;
   role: UserRole;
-  is_active?: boolean;
+  is_active: boolean;
   created_at?: string | null;
 }
 
-export interface AuthApiResponse {
+export interface AuthResponse {
   access_token: string;
   token_type: string;
-  user: SessionUser;
+  user: User;
+}
+
+export interface CreateGuardRequest {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  role?: 'guard';
 }
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
-  private readonly currentUserKey = 'smart-parking-current-user';
-  private readonly tokenKey = 'smart-parking-access-token';
 
-  constructor(
-    private http: HttpClient,
-    private bookingService: BookingService
-  ) {}
+  private readonly apiUrl = `${environment.apiUrl}/auth`;
 
-  private extractErrorMessage(err: any, fallback: string): string {
-    const detail = err?.error?.detail;
-    if (typeof detail === 'string') {
-      return detail;
-    }
-    if (Array.isArray(detail) && detail.length > 0) {
-      return detail.map((d: any) => d?.msg || JSON.stringify(d)).join(', ');
-    }
-    return fallback;
-  }
+  private readonly tokenKey = 'smart-parking-token';
+  private readonly userKey = 'smart-parking-current-user';
 
-  async register(
+  constructor(private http: HttpClient) {}
+
+  // ==========================
+  // AUTHENTICATION
+  // ==========================
+
+  register(
     name: string,
     email: string,
     phone: string,
     password: string
-  ): Promise<{ ok: boolean; message: string; user?: SessionUser }> {
-    try {
-      const base = await this.bookingService.resolveApiBase();
-      const res = await firstValueFrom(
-        this.http.post<AuthApiResponse>(`${base}/api/auth/register`, {
-          name,
-          email,
-          phone,
-          password,
-        })
-      );
-      localStorage.setItem(this.tokenKey, res.access_token);
-      localStorage.setItem(this.currentUserKey, JSON.stringify(res.user));
-      return {
-        ok: true,
-        message: 'Đăng ký tài khoản khách hàng thành công.',
-        user: res.user,
-      };
-    } catch (err: any) {
-      return {
-        ok: false,
-        message: this.extractErrorMessage(
-          err,
-          'Không thể đăng ký tài khoản. Vui lòng kiểm tra kết nối tới Backend.'
-        ),
-      };
-    }
-  }
+  ): Observable<AuthResponse> {
 
-  async login(
-    email: string,
-    password: string
-  ): Promise<{ ok: boolean; message: string; role?: UserRole }> {
-    try {
-      const base = await this.bookingService.resolveApiBase();
-      const res = await firstValueFrom(
-        this.http.post<AuthApiResponse>(`${base}/api/auth/login`, {
-          email,
-          password,
-        })
-      );
-      localStorage.setItem(this.tokenKey, res.access_token);
-      localStorage.setItem(this.currentUserKey, JSON.stringify(res.user));
-      if (res.user.role === 'guard' || res.user.role === 'admin') {
-        this.bookingService.connectStaffWebSocket();
-      }
-      return {
-        ok: true,
-        message: 'Đăng nhập thành công.',
-        role: res.user.role,
-      };
-    } catch (err: any) {
-      return {
-        ok: false,
-        message: this.extractErrorMessage(err, 'Email hoặc mật khẩu chưa đúng.'),
-      };
-    }
-  }
-
-  async adminListUsers(role?: UserRole): Promise<SessionUser[]> {
-    const base = await this.bookingService.resolveApiBase();
-    const qs = role ? `?role=${role}` : '';
-    return firstValueFrom(
-      this.http.get<SessionUser[]>(`${base}/api/auth/users${qs}`)
+    return this.http.post<AuthResponse>(
+      `${this.apiUrl}/register`,
+      { name, email, phone, password }
     );
   }
 
-  async adminCreateUser(payload: {
-    name: string;
-    email: string;
-    phone: string;
-    password: string;
-  }): Promise<{ ok: boolean; message: string; user?: SessionUser }> {
-    try {
-      const base = await this.bookingService.resolveApiBase();
-      const user = await firstValueFrom(
-        this.http.post<SessionUser>(`${base}/api/auth/guards`, {
-          ...payload,
-          role: 'guard',
-        })
-      );
-      return {
-        ok: true,
-        message: `Đã cấp tài khoản Bảo vệ cho ${user.email} thành công!`,
-        user,
-      };
-    } catch (err: any) {
-      return {
-        ok: false,
-        message: this.extractErrorMessage(err, 'Không thể cấp tài khoản.'),
-      };
-    }
+  login(
+    email: string,
+    password: string
+  ): Observable<AuthResponse> {
+
+    return this.http.post<AuthResponse>(
+      `${this.apiUrl}/login`,
+      { email, password }
+    ).pipe(
+      tap(response => {
+        localStorage.setItem(
+          this.tokenKey,
+          response.access_token
+        );
+
+        localStorage.setItem(
+          this.userKey,
+          JSON.stringify(response.user)
+        );
+      })
+    );
   }
 
-  async adminSetUserStatus(
+  getMe(): Observable<User> {
+    return this.http.get<User>(
+      `${this.apiUrl}/me`
+    ).pipe(
+      tap(user => {
+        localStorage.setItem(
+          this.userKey,
+          JSON.stringify(user)
+        );
+      })
+    );
+  }
+
+  changePassword(
+    oldPassword: string,
+    newPassword: string
+  ): Observable<unknown> {
+
+    return this.http.post<unknown>(
+      `${this.apiUrl}/change-password`,
+      {
+        old_password: oldPassword,
+        new_password: newPassword
+      }
+    );
+  }
+
+  // ==========================
+  // ADMIN - USER MANAGEMENT
+  // ==========================
+
+  getUsers(role?: UserRole): Observable<User[]> {
+
+    let params = new HttpParams();
+
+    if (role) {
+      params = params.set('role', role);
+    }
+
+    return this.http.get<User[]>(
+      `${this.apiUrl}/users`,
+      { params }
+    );
+  }
+
+  createGuard(
+    payload: CreateGuardRequest
+  ): Observable<User> {
+
+    return this.http.post<User>(
+      `${this.apiUrl}/guards`,
+      {
+        ...payload,
+        role: 'guard'
+      }
+    );
+  }
+
+  updateUserStatus(
     userId: number,
     isActive: boolean
-  ): Promise<{ ok: boolean; message: string; user?: SessionUser }> {
-    try {
-      const base = await this.bookingService.resolveApiBase();
-      const user = await firstValueFrom(
-        this.http.patch<SessionUser>(`${base}/api/auth/users/${userId}/status`, {
-          is_active: isActive,
-        })
-      );
-      return {
-        ok: true,
-        message: isActive
-          ? `Đã mở khóa tài khoản ${user.email}.`
-          : `Đã khóa tài khoản ${user.email}.`,
-        user,
-      };
-    } catch (err: any) {
-      return {
-        ok: false,
-        message: this.extractErrorMessage(
-          err,
-          'Không thể cập nhật trạng thái tài khoản.'
-        ),
-      };
-    }
+  ): Observable<User> {
+
+    return this.http.patch<User>(
+      `${this.apiUrl}/users/${userId}/status`,
+      {
+        is_active: isActive
+      }
+    );
   }
 
-  async adminResetPassword(
+  resetUserPassword(
     userId: number,
     newPassword: string
-  ): Promise<{ ok: boolean; message: string }> {
-    try {
-      const base = await this.bookingService.resolveApiBase();
-      await firstValueFrom(
-        this.http.post(`${base}/api/auth/users/${userId}/reset-password`, {
-          new_password: newPassword,
-        })
-      );
-      return {
-        ok: true,
-        message: 'Đã đặt lại mật khẩu thành công.',
-      };
-    } catch (err: any) {
-      return {
-        ok: false,
-        message: this.extractErrorMessage(
-          err,
-          'Không thể đặt lại mật khẩu.'
-        ),
-      };
-    }
+  ): Observable<User> {
+
+    return this.http.post<User>(
+      `${this.apiUrl}/users/${userId}/reset-password`,
+      {
+        new_password: newPassword
+      }
+    );
   }
 
-  async adminDeleteUser(
-    userId: number
-  ): Promise<{ ok: boolean; message: string }> {
-    const res = await this.adminSetUserStatus(userId, false);
-    return { ok: res.ok, message: res.message };
+  deleteUser(userId: number): Observable<unknown> {
+
+    return this.http.delete<unknown>(
+      `${this.apiUrl}/users/${userId}`
+    );
+  }
+
+  // ==========================
+  // SESSION HELPERS
+  // ==========================
+
+  getCurrentUser(): User | null {
+    const raw = localStorage.getItem(this.userKey);
+
+    if (!raw) return null;
+
+    try {
+      return JSON.parse(raw) as User;
+    } catch {
+      return null;
+    }
   }
 
   getToken(): string | null {
-    return typeof window !== 'undefined'
-      ? localStorage.getItem(this.tokenKey)
-      : null;
+    return localStorage.getItem(this.tokenKey);
   }
 
-  getCurrentUser(): SessionUser | null {
-    if (typeof window === 'undefined') return null;
-    const raw = localStorage.getItem(this.currentUserKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed.role) {
-      const em = String(parsed.email || '').toLowerCase();
-      parsed.role = em.startsWith('admin@')
-        ? 'admin'
-        : em.startsWith('guard@')
-          ? 'guard'
-          : 'user';
-    }
-    return parsed as SessionUser;
+  isLoggedIn(): boolean {
+    return !!this.getToken();
+  }
+
+  hasRole(...roles: UserRole[]): boolean {
+    const user = this.getCurrentUser();
+
+    return !!user &&
+      user.is_active &&
+      roles.includes(user.role);
   }
 
   isAdmin(): boolean {
-    return this.getCurrentUser()?.role === 'admin';
+    return this.hasRole('admin');
   }
 
-  isGuard(): boolean {
-    return this.getCurrentUser()?.role === 'guard';
-  }
-
-  isUser(): boolean {
-    return this.getCurrentUser()?.role === 'user';
+  isStaff(): boolean {
+    return this.hasRole('admin', 'guard');
   }
 
   logout(): void {
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem(this.currentUserKey);
-      localStorage.removeItem(this.tokenKey);
-    }
-    this.bookingService.disconnectStaffWebSocket();
+    localStorage.removeItem(this.tokenKey);
+    localStorage.removeItem(this.userKey);
   }
 }

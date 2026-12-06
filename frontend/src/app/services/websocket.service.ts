@@ -12,7 +12,6 @@ import {
   map
 } from 'rxjs';
 
-import { environment } from '../../environments/environment';
 
 import { AuthService } from './auth.service';
 
@@ -156,11 +155,13 @@ export class WebsocketService implements OnDestroy {
   private buildUrl(): string | null {
 
     const baseUrl =
-      environment.wsUrl.replace(/\/+$/, '');
+      new URL(window.location.origin);
+    baseUrl.protocol = baseUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsOrigin = baseUrl.origin;
 
     if (this.channel === 'public') {
 
-      return `${baseUrl}/ws/parking`;
+      return `${wsOrigin}/ws/parking`;
 
     }
 
@@ -175,7 +176,7 @@ export class WebsocketService implements OnDestroy {
         return null;
       }
 
-      return `${baseUrl}/ws/staff?token=${
+      return `${wsOrigin}/ws/staff?token=${
         encodeURIComponent(token)
       }`;
     }

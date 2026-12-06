@@ -9,7 +9,7 @@ import {
 } from '../../../models/parking.models';
 
 import { SlotService } from '../../../services/slot.service';
-import { WebSocketService } from '../../../services/websocket.service';
+import { WebsocketService } from '../../../services/websocket.service';
 
 @Component({
   selector: 'app-admin-parking-lots',
@@ -598,7 +598,7 @@ export class ParkingLotsComponent implements OnInit {
 
   constructor(
     private slotService: SlotService,
-    private websocketService: WebSocketService
+    private websocketService: WebsocketService
   ) {}
 
   // ==========================

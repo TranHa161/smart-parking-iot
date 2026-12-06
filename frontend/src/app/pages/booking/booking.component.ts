@@ -1,404 +1,1963 @@
-import { ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+
+import {
+  Component,
+  OnInit,
+  DestroyRef,
+  inject,
+  signal,
+  computed
+} from '@angular/core';
+
 import { CommonModule } from '@angular/common';
+
+import {
+  Router,
+  RouterLink,
+  ActivatedRoute
+} from '@angular/router';
+
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+
 import { ButtonModule } from 'primeng/button';
-import { SelectModule } from 'primeng/select';
-import { Subscription } from 'rxjs';
-import { PARKING_LOTS } from '../../data/parking-lots';
-import { BookingApiResponse, ParkingLot, SlotItem } from '../../models/parking.models';
+
+import {
+  Subject,
+  auditTime,
+  finalize,
+  interval,
+  timeout
+} from 'rxjs';
+
+import {
+  takeUntilDestroyed,
+  toObservable
+} from '@angular/core/rxjs-interop';
+
+import {
+  ParkingSlot,
+  SlotStatus
+} from '../../models/parking.models';
+
+import {
+  SlotUpdatedData
+} from '../../models/websocket.models';
+
+import { SlotService } from '../../services/slot.service';
+
 import { BookingService } from '../../services/booking.service';
+
 import { AuthService } from '../../services/auth.service';
+
+import {
+  WebsocketService
+} from '../../services/websocket.service';
 
 @Component({
   selector: 'app-booking',
+
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, ButtonModule, SelectModule],
+
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterLink,
+    ButtonModule
+  ],
+
   template: `
     <div class="shell">
+
+      <!-- TOPBAR -->
+
       <header class="topbar">
-        <a class="brand" routerLink="/home"><span class="brand-mark"><i class="pi pi-car"></i></span> ParkSmart</a>
+
+        <a class="brand" routerLink="/home">
+
+          <span class="brand-mark">
+            <i class="pi pi-car"></i>
+          </span>
+
+          ParkSmart
+
+        </a>
+
         <nav class="nav">
-          <a routerLink="/home">Trang chủ</a>
-          <a class="active" routerLink="/booking">Đặt chỗ & Vé của tôi</a>
-          <span style="font-size:12px;color:var(--muted)">👤 {{ userName }}</span>
-          <a routerLink="/login" (click)="logout()">Đăng xuất</a>
+
+          <a routerLink="/home">
+            Trang chủ
+          </a>
+
+          <a class="active" routerLink="/booking">
+            Đặt chỗ
+          </a>
+
+          <button
+            pButton
+            type="button"
+            severity="secondary"
+            [outlined]="true"
+            [disabled]="submitting()"
+            (click)="logout()"
+          >
+            Đăng xuất
+          </button>
+
         </nav>
+
       </header>
+
       <main class="page">
-        <div class="eyebrow">ĐẶT CHỖ TRƯỚC</div>
-        <h1>Đăng ký slot gửi xe</h1>
-        <p class="lead">Trạng thái các ô đỗ bên dưới được đồng bộ thời gian thực với Backend & mạch STM32.</p>
-        <div class="stepper">
-          <div class="step active"><span class="step-num">1</span><span>Chọn thông tin</span></div><div class="step-line"></div>
-          <div class="step"><span class="step-num">2</span><span>Xác nhận</span></div><div class="step-line"></div>
-          <div class="step"><span class="step-num">3</span><span>Mã QR</span></div>
+
+        <div class="eyebrow">
+          ĐẶT CHỖ TRƯỚC
         </div>
 
-        <div class="notice" *ngIf="bannerMessage" style="margin-bottom:18px">
-          <i class="pi pi-check-circle"></i>
-          <span>{{ bannerMessage }}</span>
+        <h1>Đăng ký slot gửi xe</h1>
+
+        <p class="lead">
+
+          Chọn vị trí đỗ xe còn trống
+          và nhập biển số xe của bạn.
+
+        </p>
+
+        <!-- STEPPER -->
+
+        <div class="stepper">
+
+          <div class="step active">
+
+            <span class="step-num">1</span>
+
+            <span>Chọn thông tin</span>
+
+          </div>
+
+          <div class="step-line"></div>
+
+          <div
+            class="step"
+            [class.active]="submitting()"
+          >
+
+            <span class="step-num">2</span>
+
+            <span>Xác nhận</span>
+
+          </div>
+
+          <div class="step-line"></div>
+
+          <div class="step">
+
+            <span class="step-num">3</span>
+
+            <span>Mã QR</span>
+
+          </div>
+
         </div>
+
+        <!-- REALTIME STATUS -->
+
+        <div class="booking-realtime">
+
+          <div class="realtime-status">
+
+            <span
+              class="realtime-dot"
+              [class.online]="
+                websocketService.status() === 'CONNECTED'
+              "
+            ></span>
+
+            <strong>{{ realtimeLabel }}</strong>
+
+          </div>
+
+          @if (lastUpdated()) {
+
+            <span>
+
+              Đồng bộ HTTP:
+              {{ formatDate(lastUpdated()) }}
+
+            </span>
+
+          }
+
+          @if (lastRealtimeUpdate()) {
+
+            <span>
+
+              Realtime:
+              {{ formatDate(lastRealtimeUpdate()) }}
+
+            </span>
+
+          }
+
+          <button
+            pButton
+            type="button"
+            severity="secondary"
+            [outlined]="true"
+            [disabled]="loadingSlots() || submitting()"
+            (click)="loadSlots()"
+          >
+
+            <i
+              class="pi pi-refresh"
+              [class.pi-spin]="loadingSlots()"
+            ></i>
+
+            Làm mới
+
+          </button>
+
+        </div>
+
+        @if (
+          websocketService.status() !== 'CONNECTED'
+        ) {
+
+          <div class="booking-warning">
+
+            <i class="pi pi-info-circle"></i>
+
+            Realtime chưa kết nối.
+            Hệ thống sẽ cập nhật danh sách
+            slot qua HTTP.
+
+          </div>
+
+        }
+
+        @if (loadError()) {
+
+          <div class="booking-error">
+
+            <strong>
+              Không thể đồng bộ danh sách slot
+            </strong>
+
+            <p>{{ loadError() }}</p>
+
+            <span>
+
+              Vui lòng làm mới dữ liệu
+              trước khi đặt chỗ.
+
+            </span>
+
+          </div>
+
+        }
+
+        <!-- BOOKING LAYOUT -->
 
         <div class="booking-layout">
+
+          <!-- BOOKING FORM -->
+
           <section class="panel">
+
             <h2>Thông tin đặt chỗ</h2>
-            <p class="lead" style="margin-bottom:24px">Các trường có dấu * là bắt buộc.</p>
+
+            <p
+              class="lead"
+              style="margin-bottom: 24px"
+            >
+
+              Chọn một slot đang khả dụng
+              trong hệ thống.
+
+            </p>
+
+            <!-- SLOT STATISTICS -->
+
+            <div class="booking-statistics">
+
+              <div class="booking-stat available">
+
+                <span>Còn trống</span>
+
+                <strong>
+                  {{ slotsLoaded() ? availableCount() : '—' }}
+                </strong>
+
+              </div>
+
+              <div class="booking-stat reserved">
+
+                <span>Đã đặt</span>
+
+                <strong>
+                  {{ slotsLoaded() ? reservedCount() : '—' }}
+                </strong>
+
+              </div>
+
+              <div class="booking-stat occupied">
+
+                <span>Có xe</span>
+
+                <strong>
+                  {{ slotsLoaded() ? occupiedCount() : '—' }}
+                </strong>
+
+              </div>
+
+            </div>
+
+            <!-- SLOT SELECTION -->
+
             <div class="form-field">
-              <label for="lot">Bãi xe *</label>
-              <p-select inputId="lot" [options]="lots" [(ngModel)]="selectedLot" optionLabel="name" placeholder="Chọn bãi xe" (onChange)="onLotChange()" styleClass="w-full" />
-            </div>
-            <div class="field-grid">
-              <div class="form-field">
-                <label for="phone">Số điện thoại nhận chỗ *</label>
-                <input class="native-input" id="phone" type="tel" [(ngModel)]="phoneNumber" placeholder="0912345678">
+
+              <label>Chọn slot *</label>
+
+              <div class="slot-legend">
+
+                <span>
+                  <i class="legend-dot available"></i>
+                  Còn trống
+                </span>
+
+                <span>
+                  <i class="legend-dot reserved"></i>
+                  Đã đặt
+                </span>
+
+                <span>
+                  <i class="legend-dot occupied"></i>
+                  Có xe
+                </span>
+
+                <span>
+                  <i class="legend-dot selected"></i>
+                  Đang chọn
+                </span>
+
               </div>
-              <div class="form-field">
-                <label for="plate">Biển số xe (tùy chọn)</label>
-                <input class="native-input" id="plate" [(ngModel)]="plate" placeholder="Ví dụ: 30A-123.45">
-              </div>
-            </div>
-            <div class="field-grid">
-              <div class="form-field">
-                <label>Thời điểm bắt đầu giữ chỗ</label>
-                <input
-                  class="native-input"
-                  [value]="'Ngay khi xác nhận (' + displayDate + ')'"
-                  readonly
-                  style="background:#f8fafc;color:var(--muted);cursor:default">
-              </div>
-              <div class="form-field">
-                <label>Khung giờ hiệu lực QR (15 phút)</label>
-                <input
-                  class="native-input"
-                  [value]="nowTimeStr + ' → ' + holdUntilTimeStr"
-                  readonly
-                  style="background:#f8fafc;color:var(--brand-dark);font-weight:700;cursor:default">
-              </div>
-            </div>
-            <div class="form-field">
-              <div style="display:flex;justify-content:space-between;align-items:center">
-                <label>Chọn slot đỗ xe thực tế *</label>
-                <button type="button" class="link-btn" (click)="refreshAll(true)">
-                  <i class="pi pi-refresh" [class.pi-spin]="refreshing"></i>
-                  {{ refreshing ? 'Đang làm mới...' : 'Làm mới' }}
-                </button>
-              </div>
-              <p class="lead" style="font-size:12px">
-                🟢 Xanh (Trống) · 🟡 Vàng (Đang giữ chỗ) · 🔴 Đỏ (Đang có xe)
-              </p>
+
+              @if (loadingSlots()) {
+
+                <p class="lead">
+
+                  <i class="pi pi-spin pi-spinner"></i>
+
+                  Đang cập nhật danh sách slot...
+
+                </p>
+
+              }
+
               <div class="slot-grid">
-                <button
-                  type="button"
-                  *ngFor="let slot of liveSlots"
-                  class="slot-button"
-                  [class.selected]="selectedSlotItem?.id === slot.id"
-                  [class.slot-reserved]="slot.status === 'RESERVED'"
-                  [class.slot-occupied]="slot.status === 'OCCUPIED'"
-                  [disabled]="slot.status !== 'AVAILABLE'"
-                  (click)="selectSlot(slot)">
-                  <div>{{ slot.code }}</div>
-                  <small class="slot-status-tag">{{ statusLabel(slot.status) }}</small>
-                </button>
+
+                @for (slot of slots(); track slot.id) {
+
+                  <button
+                    type="button"
+                    class="slot-button"
+
+                    [class.available]="
+                      slot.status === 'AVAILABLE'
+                    "
+
+                    [class.reserved]="
+                      slot.status === 'RESERVED'
+                    "
+
+                    [class.occupied]="
+                      slot.status === 'OCCUPIED'
+                    "
+
+                    [class.selected]="
+                      selectedSlotId() === slot.id
+                    "
+
+                    [disabled]="
+                      !slotsReady() ||
+                      loadingSlots() ||
+                      submitting() ||
+                      slot.status !== 'AVAILABLE'
+                    "
+
+                    (click)="selectSlot(slot)"
+                  >
+
+                    <i
+                      class="pi"
+                      [ngClass]="getSlotIcon(slot.status)"
+                    ></i>
+
+                    <strong>{{ slot.code }}</strong>
+
+                    <small>
+
+                      {{ getSlotStatusLabel(slot.status) }}
+
+                    </small>
+
+                    @if (
+                      selectedSlotId() === slot.id
+                    ) {
+
+                      <i class="pi pi-check-circle"></i>
+
+                    }
+
+                  </button>
+
+                }
+
               </div>
+
+              @if (
+                slotsLoaded() &&
+                slots().length === 0
+              ) {
+
+                <p class="lead">
+
+                  Hiện không có slot nào
+                  trong hệ thống.
+
+                </p>
+
+              }
+
+              @if (
+                slotsLoaded() &&
+                availableCount() === 0 &&
+                !loadingSlots()
+              ) {
+
+                <div class="booking-warning">
+
+                  Bãi xe hiện không có
+                  chỗ đỗ khả dụng.
+
+                </div>
+
+              }
+
             </div>
-            <p class="error-text" *ngIf="error">{{ error }}</p>
+
+            <!-- LICENSE PLATE -->
+
+            <div class="form-field">
+
+              <label for="plate">
+
+                Biển số xe (không bắt buộc)
+
+              </label>
+
+              <input
+                class="native-input"
+                id="plate"
+                [(ngModel)]="plate"
+                maxlength="20"
+                [disabled]="submitting()"
+                placeholder="Ví dụ: 30A-123.45"
+              />
+
+            </div>
+
+            <!-- BOOKING MESSAGE -->
+
+            @if (selectionMessage()) {
+
+              <div class="booking-warning">
+
+                <i class="pi pi-info-circle"></i>
+
+                {{ selectionMessage() }}
+
+              </div>
+
+            }
+
+            @if (error()) {
+
+              <p class="error-text">
+
+                {{ error() }}
+
+              </p>
+
+            }
+
+            <!-- UNCERTAIN BOOKING -->
+
+            @if (bookingUncertain()) {
+
+              <div class="booking-warning">
+
+                <strong>
+
+                  Chưa xác định được kết quả đặt chỗ.
+
+                </strong>
+
+                <p>
+
+                  Vui lòng kiểm tra lịch sử đặt chỗ
+                  trước khi gửi yêu cầu mới.
+
+                </p>
+
+                <a routerLink="/history">
+
+                  Kiểm tra lịch sử đặt chỗ
+
+                </a>
+
+              </div>
+
+            }
+
+            <!-- CONFIRM BUTTON -->
+
             <button
               pButton
               type="button"
               icon="pi pi-arrow-right"
               iconPos="right"
+              [disabled]="!canConfirm()"
               (click)="confirm()"
-              [disabled]="submitting || !selectedLot || !date || !time || !selectedSlotItem || !phoneNumber.trim()">
-              {{ submitting ? 'Đang gửi yêu cầu...' : 'Xác nhận đặt chỗ' }}
+            >
+
+              {{
+                submitting()
+                  ? 'Đang xử lý...'
+                  : 'Xác nhận đặt chỗ'
+              }}
+
             </button>
+
           </section>
 
+          <!-- BOOKING SUMMARY -->
+
           <aside class="panel">
+
             <h2>Tóm tắt đặt chỗ</h2>
-            <p class="lead" style="margin-bottom:18px">Kiểm tra thông tin trước khi xác nhận.</p>
-            <div class="summary-row"><span>Bãi xe</span><strong>{{ selectedLot?.name || 'Chưa chọn' }}</strong></div>
-            <div class="summary-row"><span>Số điện thoại</span><strong>{{ phoneNumber || '—' }}</strong></div>
-            <div class="summary-row"><span>Biển số xe</span><strong>{{ (plate | uppercase) || '—' }}</strong></div>
-            <div class="summary-row"><span>Thời gian giữ chỗ</span><strong>15 phút (tức thời)</strong></div>
-            <div class="summary-row"><span>Hạn check-in dự kiến</span><strong>{{ holdUntilTimeStr }} ({{ displayDate }})</strong></div>
-            <div class="summary-row"><span>Slot</span><strong>{{ selectedSlotItem?.code || 'Chưa chọn' }}</strong></div>
-            <div class="summary-row"><span>Phí gửi xe / giờ</span><strong>{{ selectedLot?.pricePerHour || 10000 | number }}đ</strong></div>
-            <div class="notice"><i class="pi pi-info-circle"></i><span>Sau khi đăng ký thành công, đèn LED tại slot sẽ chuyển sang màu VÀNG và mã QR có hiệu lực trong 15 phút.</span></div>
+
+            <p
+              class="lead"
+              style="margin-bottom: 18px"
+            >
+
+              Kiểm tra thông tin trước
+              khi xác nhận.
+
+            </p>
+
+            <div class="summary-row">
+
+              <span>Bãi xe</span>
+
+              <strong>Smart Parking IoT</strong>
+
+            </div>
+
+            <div class="summary-row">
+
+              <span>Slot</span>
+
+              <strong>
+
+                {{ selectedSlot()?.code || 'Chưa chọn' }}
+
+              </strong>
+
+            </div>
+
+            <div class="summary-row">
+
+              <span>Trạng thái</span>
+
+              <strong
+                [class.available-text]="
+                  selectedSlot()?.status === 'AVAILABLE'
+                "
+              >
+
+                {{
+                  selectedSlot()
+                    ? getSlotStatusLabel(
+                        selectedSlot()!.status
+                      )
+                    : 'Chưa chọn'
+                }}
+
+              </strong>
+
+            </div>
+
+            <div class="summary-row">
+
+              <span>Biển số xe</span>
+
+              <strong>
+
+                {{ plate.trim() || 'Chưa nhập' }}
+
+              </strong>
+
+            </div>
+
+            <div class="notice">
+
+              <i class="pi pi-info-circle"></i>
+
+              <span>
+
+                Sau khi đặt chỗ thành công,
+                hệ thống sẽ cấp mã QR.
+
+                Bạn cần xuất trình mã QR
+                tại cổng trong thời hạn
+                được quy định bởi Backend.
+
+              </span>
+
+            </div>
+
+            <div class="booking-warning">
+
+              <i class="pi pi-clock"></i>
+
+              Việc chọn slot chưa giữ chỗ.
+
+              Vị trí chỉ được giữ khi Backend
+              xác nhận đặt chỗ thành công.
+
+            </div>
+
           </aside>
+
         </div>
 
-        <!-- Danh sách Vé của tôi -->
-        <section class="panel" style="margin-top:24px">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
-            <h2>Vé của tôi & Lịch sử đặt chỗ</h2>
-            <button type="button" class="link-btn" (click)="loadMyBookings()"><i class="pi pi-refresh"></i> Tải lại</button>
-          </div>
-          <div style="overflow-x:auto">
-            <table style="width:100%;border-collapse:collapse;font-size:13px">
-              <thead>
-                <tr style="border-bottom:2px solid var(--line);text-align:left">
-                  <th style="padding:10px 8px">Mã vé</th>
-                  <th style="padding:10px 8px">Slot</th>
-                  <th style="padding:10px 8px">Biển số</th>
-                  <th style="padding:10px 8px">Thời gian tạo</th>
-                  <th style="padding:10px 8px">Trạng thái</th>
-                  <th style="padding:10px 8px">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr *ngFor="let b of myBookings" style="border-bottom:1px solid var(--line)">
-                  <td style="padding:10px 8px"><strong>#{{ b.id }}</strong></td>
-                  <td style="padding:10px 8px">{{ b.slot_code || ('Slot ' + b.slot_id) }}</td>
-                  <td style="padding:10px 8px">{{ b.license_plate || '—' }}</td>
-                  <td style="padding:10px 8px">{{ b.created_at | date:'dd/MM/yyyy HH:mm' }}</td>
-                  <td style="padding:10px 8px"><strong>{{ bookingStatusText(b) }}</strong></td>
-                  <td style="padding:10px 8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-                    <button
-                      *ngIf="isBookingActive(b)"
-                      pButton
-                      type="button"
-                      size="small"
-                      (click)="openBookingDetail(b)">
-                      Xem QR
-                    </button>
-                    <button
-                      *ngIf="b.status === 'PENDING'"
-                      pButton
-                      type="button"
-                      size="small"
-                      severity="danger"
-                      [outlined]="true"
-                      (click)="cancelMyBooking(b.id)">
-                      Hủy vé
-                    </button>
-                    <span *ngIf="b.session_status === 'EXITED' && b.total_fee" style="font-size:12px;color:var(--muted)">
-                      Đã thu {{ b.total_fee | number }}đ
-                    </span>
-                  </td>
-                </tr>
-                <tr *ngIf="myBookings.length === 0">
-                  <td colspan="6" style="padding:18px;text-align:center;color:var(--muted)">Bạn chưa có lượt đặt chỗ nào.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
       </main>
+
     </div>
-  `
+  `,
+
+  styles: [`
+
+    .booking-realtime {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px 20px;
+      padding: 12px 15px;
+      margin: 20px 0;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      background: #f8fafc;
+      color: #64748b;
+      font-size: 12px;
+    }
+
+    .booking-realtime button {
+      margin-left: auto;
+    }
+
+    .realtime-status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .realtime-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #d97706;
+    }
+
+    .realtime-dot.online {
+      background: #16a34a;
+    }
+
+    .booking-warning,
+    .booking-error {
+      padding: 12px 14px;
+      margin: 14px 0;
+      border-radius: 7px;
+      font-size: 12px;
+      line-height: 1.7;
+    }
+
+    .booking-warning {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+    }
+
+    .booking-error {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #b91c1c;
+    }
+
+    .booking-warning p,
+    .booking-error p {
+      margin: 8px 0;
+    }
+
+    .booking-statistics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    .booking-stat {
+      padding: 14px;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      text-align: center;
+    }
+
+    .booking-stat span {
+      display: block;
+      font-size: 12px;
+    }
+
+    .booking-stat strong {
+      display: block;
+      margin-top: 8px;
+      font-size: 25px;
+    }
+
+    .booking-stat.available {
+      color: #15803d;
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+    }
+
+    .booking-stat.reserved {
+      color: #b45309;
+      background: #fffbeb;
+      border-color: #fde68a;
+    }
+
+    .booking-stat.occupied {
+      color: #b91c1c;
+      background: #fef2f2;
+      border-color: #fecaca;
+    }
+
+    .slot-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin: 14px 0;
+      font-size: 11px;
+      color: #64748b;
+    }
+
+    .slot-legend span {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .legend-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .legend-dot.available {
+      background: #22c55e;
+    }
+
+    .legend-dot.reserved {
+      background: #f59e0b;
+    }
+
+    .legend-dot.occupied {
+      background: #ef4444;
+    }
+
+    .legend-dot.selected {
+      background: #2563eb;
+    }
+
+    .slot-grid {
+      display: grid;
+      grid-template-columns: repeat(
+        auto-fill,
+        minmax(95px, 1fr)
+      );
+      gap: 12px;
+    }
+
+    .slot-button {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 100px;
+      padding: 12px 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-family: inherit;
+    }
+
+    .slot-button > i {
+      font-size: 20px;
+    }
+
+    .slot-button small {
+      font-size: 10px;
+    }
+
+    .slot-button.available {
+      color: #15803d;
+      background: #f0fdf4;
+      border-color: #86efac;
+      cursor: pointer;
+    }
+
+    .slot-button.reserved {
+      color: #b45309;
+      background: #fffbeb;
+      border-color: #fcd34d;
+    }
+
+    .slot-button.occupied {
+      color: #b91c1c;
+      background: #fef2f2;
+      border-color: #fca5a5;
+    }
+
+    .slot-button.selected {
+      color: #1d4ed8;
+      background: #eff6ff;
+      border: 2px solid #2563eb;
+    }
+
+    .slot-button:disabled {
+      cursor: not-allowed;
+      opacity: .75;
+    }
+
+    .available-text {
+      color: #15803d;
+    }
+
+    @media (max-width: 600px) {
+
+      .booking-realtime {
+        align-items: flex-start;
+      }
+
+      .booking-realtime button {
+        margin-left: 0;
+      }
+
+      .booking-stat {
+        padding: 10px;
+      }
+
+      .slot-grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+
+    }
+
+  `]
+
 })
-export class BookingComponent implements OnInit, OnDestroy {
-  lots: ParkingLot[] = PARKING_LOTS.map(l => ({ ...l }));
-  selectedLot: ParkingLot | undefined;
-  date = '';
-  time = '';
-  displayDate = '';
-  nowTimeStr = '';
-  holdUntilTimeStr = '';
-  phoneNumber = '';
+export class BookingComponent implements OnInit {
+
+  // ==========================
+  // DEPENDENCY INJECTION
+  // ==========================
+
+  private readonly destroyRef = inject(DestroyRef);
+
+  private readonly router = inject(Router);
+
+  private readonly route = inject(ActivatedRoute);
+
+  private readonly bookingService = inject(BookingService);
+
+  private readonly auth = inject(AuthService);
+
+  private readonly slotService = inject(SlotService);
+
+  readonly websocketService = inject(WebsocketService);
+
+  private readonly connectionStatus$ =
+    toObservable(this.websocketService.status);
+
+  // ==========================
+  // REFRESH MANAGEMENT
+  // ==========================
+
+  private readonly refreshSubject =
+    new Subject<void>();
+
+  private refreshPending = false;
+
+  private initialSlotId: number | null = null;
+
+  // ==========================
+  // STATE
+  // ==========================
+
+  readonly slots = signal<ParkingSlot[]>([]);
+
+  readonly selectedSlotId =
+    signal<number | null>(null);
+
+  readonly loadingSlots = signal(false);
+
+  readonly slotsLoaded = signal(false);
+
+  readonly slotsReady = signal(false);
+
+  readonly submitting = signal(false);
+
+  readonly error = signal('');
+
+  readonly loadError = signal('');
+
+  readonly selectionMessage = signal('');
+
+  readonly bookingUncertain = signal(false);
+
+  readonly lastUpdated =
+    signal<string | null>(null);
+
+  readonly lastRealtimeUpdate =
+    signal<string | null>(null);
+
   plate = '';
-  userName = '';
-  error = '';
-  bannerMessage = '';
-  submitting = false;
-  refreshing = false;
-  today = this.localDateString();
-  liveSlots: SlotItem[] = [];
-  selectedSlotItem: SlotItem | null = null;
-  myBookings: BookingApiResponse[] = [];
-  private wsSub?: Subscription;
-  private clockTimer?: ReturnType<typeof setInterval>;
 
-  constructor(
-    private route: ActivatedRoute,
-    private router: Router,
-    private bookingService: BookingService,
-    private auth: AuthService,
-    private cdr: ChangeDetectorRef
-  ) {
-    const lotId = this.route.snapshot.queryParamMap.get('lot');
-    this.selectedLot = this.lots.find(lot => lot.id === lotId) || this.lots[0];
-    const user = this.auth.getCurrentUser();
-    this.phoneNumber = user?.phone || '';
-    this.userName = user?.name || 'Khách hàng';
-    this.updateHoldWindow();
-  }
+  // ==========================
+  // COMPUTED DATA
+  // ==========================
 
-  private updateHoldWindow(): void {
-    const now = new Date();
-    const holdUntil = new Date(now.getTime() + 15 * 60_000);
-    this.date = this.localDateString();
-    this.displayDate = now.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    this.nowTimeStr = now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    this.holdUntilTimeStr = holdUntil.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    this.time = this.holdUntilTimeStr;
-  }
+  readonly selectedSlot = computed(() =>
+
+    this.slots().find(
+
+      slot => slot.id === this.selectedSlotId()
+
+    ) ?? null
+
+  );
+
+  readonly availableCount = computed(() =>
+
+    this.slots().filter(
+
+      slot => slot.status === 'AVAILABLE'
+
+    ).length
+
+  );
+
+  readonly reservedCount = computed(() =>
+
+    this.slots().filter(
+
+      slot => slot.status === 'RESERVED'
+
+    ).length
+
+  );
+
+  readonly occupiedCount = computed(() =>
+
+    this.slots().filter(
+
+      slot => slot.status === 'OCCUPIED'
+
+    ).length
+
+  );
+
+  readonly canConfirm = computed(() => {
+
+    const slot = this.selectedSlot();
+
+    return (
+
+      this.slotsReady() &&
+
+      !this.loadingSlots() &&
+
+      !this.submitting() &&
+
+      !this.loadError() &&
+
+      !this.bookingUncertain() &&
+
+      slot !== null &&
+
+      slot.status === 'AVAILABLE'
+
+    );
+
+  });
+
+  // ==========================
+  // INITIALIZATION
+  // ==========================
 
   ngOnInit(): void {
-    this.refreshAll();
-    this.clockTimer = setInterval(() => {
-      this.updateHoldWindow();
-      this.cdr.markForCheck();
-    }, 15000);
-    this.wsSub = this.bookingService.events$.subscribe(msg => {
-      if (['SLOT_UPDATED', 'BOOKING_EXPIRED', 'BOOKING_CANCELLED', 'ENTRY_EXPIRED', 'VEHICLE_EXITED'].includes(msg.event)) {
-        this.refreshAll();
-      }
-    });
-  }
 
-  ngOnDestroy(): void {
-    this.wsSub?.unsubscribe();
-    if (this.clockTimer) clearInterval(this.clockTimer);
-  }
+    if (!this.checkCustomerAccess()) {
 
-  async refreshAll(manual = false): Promise<void> {
-    this.refreshing = true;
-    this.cdr.markForCheck();
-    try {
-      await Promise.all([this.loadSlots(), this.loadMyBookings()]);
-      if (manual) {
-        const nowStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        this.bannerMessage = `Đã cập nhật trạng thái ${this.liveSlots.length} slot mới nhất lúc ${nowStr}.`;
-      }
-    } finally {
-      this.refreshing = false;
-      this.cdr.markForCheck();
+      return;
+
     }
+
+    this.readInitialSlot();
+
+    this.setupRefreshPipeline();
+
+    this.setupRealtimeListeners();
+
+    this.setupFallbackRefresh();
+
+    this.loadSlots();
+
   }
 
-  async loadSlots(): Promise<void> {
-    try {
-      this.liveSlots = await this.bookingService.getSlots();
-      if (this.selectedSlotItem) {
-        const refreshed = this.liveSlots.find(s => s.id === this.selectedSlotItem?.id);
-        if (!refreshed || refreshed.status !== 'AVAILABLE') {
-          this.selectedSlotItem = null;
-        } else {
-          this.selectedSlotItem = refreshed;
-        }
-      }
-      this.cdr.markForCheck();
-    } catch {
-      this.error = 'Không kết nối được Backend API (/api/slots). Hãy kiểm tra server FastAPI đang chạy.';
-      this.cdr.markForCheck();
-    }
-  }
+  // ==========================
+  // AUTHORIZATION
+  // ==========================
 
-  async loadMyBookings(): Promise<void> {
-    try {
-      this.myBookings = await this.bookingService.getMyBookings();
-      this.cdr.markForCheck();
-    } catch {
-      // ignore
-    }
-  }
+  private checkCustomerAccess(): boolean {
 
-  isBookingActive(b: BookingApiResponse): boolean {
-    if (b.session_status === 'EXITED' || b.session_status === 'CANCELLED') {
+    const user = this.auth.getCurrentUser();
+
+    if (
+
+      !this.auth.isLoggedIn() ||
+
+      !user ||
+
+      user.is_active === false
+
+    ) {
+
+      this.router.navigateByUrl('/login');
+
       return false;
+
     }
-    return b.status === 'PENDING' || b.status === 'VERIFIED' || b.status === 'CHECKED_IN';
+
+    if (!this.auth.hasRole('user')) {
+
+      this.router.navigateByUrl(
+
+        user.role === 'admin'
+
+          ? '/admin/dashboard'
+
+          : '/admin/check-in'
+
+      );
+
+      return false;
+
+    }
+
+    return true;
+
   }
 
-  bookingStatusText(b: BookingApiResponse): string {
-    if (b.session_status === 'EXITED') {
-      return '🏁 Đã hoàn tất (Đã ra bãi)';
-    }
-    if (b.session_status === 'PAID') {
-      return '✅ Đã thanh toán (Chờ ra cổng)';
-    }
-    if (b.session_status === 'PAYMENT_PENDING') {
-      return '💳 Chờ thanh toán tại cổng ra';
-    }
-    if (b.session_status === 'CANCELLED') {
-      return '🔴 Đã hủy';
-    }
-    const map: Record<string, string> = {
-      PENDING: '🟡 Chờ quét QR (15p)',
-      VERIFIED: '🔵 Đã nhận thẻ RFID',
-      CHECKED_IN: '🟢 Đang đỗ xe',
-      EXPIRED: '⚪ Đã hết hạn',
-      CANCELLED: '🔴 Đã hủy',
-    };
-    return map[b.status] || b.status;
-  }
+  // ==========================
+  // READ SLOT FROM HOME
+  // ==========================
 
-  openBookingDetail(b: BookingApiResponse): void {
-    this.bookingService.setBookingFromApi(b);
-    this.router.navigateByUrl('/booking/confirmation');
-  }
+  private readInitialSlot(): void {
 
-  async cancelMyBooking(bookingId: number): Promise<void> {
-    this.error = '';
-    this.bannerMessage = '';
-    try {
-      await this.bookingService.cancelBooking(bookingId);
-      this.bannerMessage = `Đã hủy lượt đặt #${bookingId} và giải phóng slot thành công.`;
-      await this.refreshAll();
-    } catch (err: any) {
-      this.error = err?.error?.detail || 'Không thể hủy lượt đặt.';
-      this.cdr.markForCheck();
-    }
-  }
+    const rawSlotId =
 
-  onLotChange(): void {
-    this.selectedSlotItem = null;
-  }
+      this.route.snapshot.queryParamMap.get('slotId');
 
-  selectSlot(slot: SlotItem): void {
-    if (slot.status === 'AVAILABLE') {
-      this.selectedSlotItem = slot;
-    }
-  }
+    if (rawSlotId === null) return;
 
-  statusLabel(status: SlotItem['status']): string {
-    if (status === 'AVAILABLE') return '🟢 Trống';
-    if (status === 'RESERVED') return '🟡 Giữ chỗ';
-    return '🔴 Có xe';
-  }
+    const slotId = Number(rawSlotId);
 
-  async confirm(): Promise<void> {
-    this.error = '';
-    this.bannerMessage = '';
-    if (!this.selectedLot || !this.date || !this.time || !this.selectedSlotItem) {
-      this.error = 'Vui lòng chọn đầy đủ bãi xe, ngày giờ và slot.';
+    if (
+
+      !Number.isSafeInteger(slotId) ||
+
+      slotId <= 0
+
+    ) {
+
+      this.selectionMessage.set(
+
+        'Mã slot không hợp lệ. ' +
+
+        'Vui lòng chọn vị trí khác.'
+
+      );
+
       return;
+
     }
-    const cleanPhone = this.phoneNumber.replace(/\s+/g, '');
-    if (!/^\+?[0-9]{9,15}$/.test(cleanPhone)) {
-      this.error = 'Số điện thoại cần từ 9–15 chữ số.';
+
+    this.initialSlotId = slotId;
+
+  }
+
+  private applyInitialSlot(): void {
+
+    if (this.initialSlotId === null) return;
+
+    const slotId = this.initialSlotId;
+
+    // Chỉ tự động chọn một lần.
+
+    this.initialSlotId = null;
+
+    const slot = this.slots().find(
+
+      item => item.id === slotId
+
+    );
+
+    if (slot?.status === 'AVAILABLE') {
+
+      this.selectedSlotId.set(slot.id);
+
       return;
+
     }
-    this.submitting = true;
-    try {
-      await this.bookingService.createBookingApi(cleanPhone, this.selectedSlotItem.id, {
-        lotId: this.selectedLot.id,
-        lotName: this.selectedLot.name,
-        address: this.selectedLot.address,
-        date: this.date,
-        time: this.time,
-        pricePerHour: this.selectedLot.pricePerHour,
-        licensePlate: this.plate,
+
+    this.selectionMessage.set(
+
+      'Vị trí đã chọn từ trang chủ ' +
+
+      'không còn khả dụng. ' +
+
+      'Vui lòng chọn slot khác.'
+
+    );
+
+  }
+
+  // ==========================
+  // REALTIME STATUS
+  // ==========================
+
+  get realtimeLabel(): string {
+
+    switch (this.websocketService.status()) {
+
+      case 'CONNECTED':
+        return 'Realtime đang hoạt động';
+
+      case 'CONNECTING':
+        return 'Đang kết nối';
+
+      case 'RECONNECTING':
+        return 'Đang kết nối lại';
+
+      default:
+        return 'Realtime chưa kết nối';
+
+    }
+
+  }
+
+  // ==========================
+  // REFRESH PIPELINE
+  // ==========================
+
+  private setupRefreshPipeline(): void {
+
+    this.refreshSubject
+      .pipe(
+
+        auditTime(1500),
+
+        takeUntilDestroyed(this.destroyRef)
+
+      )
+      .subscribe(() => {
+
+        this.loadSlots();
+
       });
-      this.router.navigateByUrl('/booking/confirmation');
-    } catch (err: any) {
-      this.error = err?.error?.detail || 'Không thể đặt slot này (có thể vừa có người đặt trước).';
-      await this.refreshAll();
-    } finally {
-      this.submitting = false;
-      this.cdr.markForCheck();
-    }
+
   }
+
+  private requestRefresh(): void {
+
+    if (this.destroyRef.destroyed) return;
+
+    this.slotsReady.set(false);
+
+    if (this.loadingSlots() || this.submitting()) {
+
+      this.refreshPending = true;
+
+      return;
+
+    }
+
+    this.refreshSubject.next();
+
+  }
+
+  private flushPendingRefresh(): void {
+
+    if (
+
+      this.refreshPending &&
+
+      !this.loadingSlots() &&
+
+      !this.submitting() &&
+
+      !this.destroyRef.destroyed
+
+    ) {
+
+      this.refreshPending = false;
+
+      this.requestRefresh();
+
+    }
+
+  }
+
+  // ==========================
+  // LOAD SLOTS FROM API
+  // ==========================
+
+  loadSlots(): void {
+
+    if (this.destroyRef.destroyed) return;
+
+    if (this.loadingSlots() || this.submitting()) {
+
+      this.refreshPending = true;
+
+      return;
+
+    }
+
+    this.refreshPending = false;
+
+    this.loadingSlots.set(true);
+
+    this.slotsReady.set(false);
+
+    this.loadError.set('');
+
+    this.slotService.getSlots()
+      .pipe(
+
+        timeout(15000),
+
+        takeUntilDestroyed(this.destroyRef),
+
+        finalize(() => {
+
+          this.loadingSlots.set(false);
+
+          this.flushPendingRefresh();
+
+        })
+
+      )
+      .subscribe({
+
+        next: data => {
+
+          const sortedSlots = [...data].sort(
+
+            (a, b) => a.code.localeCompare(
+
+              b.code,
+
+              undefined,
+
+              { numeric: true }
+
+            )
+
+          );
+
+          this.slots.set(sortedSlots);
+
+          this.slotsLoaded.set(true);
+
+          this.applyInitialSlot();
+
+          this.validateSelectedSlot();
+
+          this.slotsReady.set(
+
+            !this.refreshPending
+
+          );
+
+          this.lastUpdated.set(
+
+            new Date().toISOString()
+
+          );
+
+        },
+
+        error: err => {
+
+          this.slotsReady.set(false);
+
+          this.loadError.set(
+
+            this.getErrorMessage(
+
+              err,
+
+              'Không thể tải danh sách slot.'
+
+            )
+
+          );
+
+        }
+
+      });
+
+  }
+
+  // ==========================
+  // WEBSOCKET LISTENERS
+  // ==========================
+
+  private setupRealtimeListeners(): void {
+
+    this.websocketService
+      .on('SLOT_UPDATED')
+      .pipe(
+
+        takeUntilDestroyed(this.destroyRef)
+
+      )
+      .subscribe(data => {
+
+        this.updateSlotRealtime(data);
+
+      });
+
+    this.connectionStatus$
+      .pipe(
+
+        takeUntilDestroyed(this.destroyRef)
+
+      )
+      .subscribe(status => {
+
+        if (status === 'CONNECTED') {
+
+          this.requestRefresh();
+
+        } else {
+
+          this.slotsReady.set(false);
+
+        }
+
+      });
+
+  }
+
+  // ==========================
+  // UPDATE SINGLE SLOT
+  // ==========================
+
+  private updateSlotRealtime(
+    data: SlotUpdatedData
+  ): void {
+
+    const validStatuses: SlotStatus[] = [
+
+      'AVAILABLE',
+
+      'RESERVED',
+
+      'OCCUPIED'
+
+    ];
+
+    if (
+
+      !data ||
+
+      !Number.isInteger(data.id) ||
+
+      typeof data.code !== 'string' ||
+
+      !Number.isFinite(data.distance_cm) ||
+
+      !validStatuses.includes(data.status)
+
+    ) {
+
+      this.requestRefresh();
+
+      return;
+
+    }
+
+    this.lastRealtimeUpdate.set(
+
+      new Date().toISOString()
+
+    );
+
+    const existingSlot = this.slots().find(
+
+      slot => slot.id === data.id
+
+    );
+
+    // Booking không cần cập nhật khoảng cách
+    // nếu trạng thái và mã slot không thay đổi.
+
+    if (
+
+      existingSlot &&
+
+      existingSlot.status === data.status &&
+
+      existingSlot.code === data.code &&
+
+      this.slotsReady() &&
+
+      !this.loadingSlots() &&
+
+      !this.submitting()
+
+    ) {
+
+      return;
+
+    }
+
+    if (this.loadingSlots() || this.submitting()) {
+
+      this.refreshPending = true;
+
+      return;
+
+    }
+
+    if (!existingSlot || !this.slotsReady()) {
+
+      this.requestRefresh();
+
+      return;
+
+    }
+
+    this.slots.update(slots =>
+
+      slots.map(slot =>
+
+        slot.id === data.id
+
+          ? {
+
+              ...slot,
+
+              code: data.code,
+
+              status: data.status,
+
+              distance_cm: data.distance_cm
+
+            }
+
+          : slot
+
+      )
+
+    );
+
+    this.validateSelectedSlot();
+
+  }
+
+  // ==========================
+  // VALIDATE SELECTED SLOT
+  // ==========================
+
+  private validateSelectedSlot(): void {
+
+    if (this.submitting()) return;
+
+    const selectedId = this.selectedSlotId();
+
+    if (selectedId === null) return;
+
+    const slot = this.selectedSlot();
+
+    if (!slot || slot.status !== 'AVAILABLE') {
+
+      this.selectedSlotId.set(null);
+
+      this.selectionMessage.set(
+
+        'Slot bạn đang chọn không còn khả dụng. ' +
+
+        'Vui lòng chọn một vị trí khác.'
+
+      );
+
+    }
+
+  }
+
+  // ==========================
+  // FALLBACK REFRESH
+  // ==========================
+
+  private setupFallbackRefresh(): void {
+
+    interval(30000)
+      .pipe(
+
+        takeUntilDestroyed(this.destroyRef)
+
+      )
+      .subscribe(() => {
+
+        if (
+
+          !this.loadingSlots() &&
+
+          !this.submitting() &&
+
+          (
+
+            this.websocketService.status()
+              !== 'CONNECTED' ||
+
+            !this.slotsReady()
+
+          )
+
+        ) {
+
+          this.requestRefresh();
+
+        }
+
+      });
+
+  }
+
+  // ==========================
+  // SELECT SLOT
+  // ==========================
+
+  selectSlot(slot: ParkingSlot): void {
+
+    if (
+
+      !this.slotsReady() ||
+
+      this.loadingSlots() ||
+
+      this.submitting()
+
+    ) {
+
+      return;
+
+    }
+
+    const currentSlot = this.slots().find(
+
+      item => item.id === slot.id
+
+    );
+
+    if (
+
+      !currentSlot ||
+
+      currentSlot.status !== 'AVAILABLE'
+
+    ) {
+
+      this.selectionMessage.set(
+
+        'Slot này hiện không còn khả dụng.'
+
+      );
+
+      this.requestRefresh();
+
+      return;
+
+    }
+
+    this.selectedSlotId.set(currentSlot.id);
+
+    this.selectionMessage.set('');
+
+    this.error.set('');
+
+  }
+
+  // ==========================
+  // CONFIRM BOOKING
+  // ==========================
+
+  confirm(): void {
+
+    if (this.submitting()) return;
+
+    if (!this.checkCustomerAccess()) return;
+
+    if (!this.canConfirm()) {
+
+      this.error.set(
+
+        'Vui lòng chọn một slot còn trống ' +
+
+        'và kiểm tra trạng thái đồng bộ.'
+
+      );
+
+      return;
+
+    }
+
+    const slot = this.selectedSlot();
+
+    if (!slot || slot.status !== 'AVAILABLE') {
+
+      this.requestRefresh();
+
+      return;
+
+    }
+
+    const licensePlate = this.plate.trim();
+
+    if (licensePlate.length > 20) {
+
+      this.error.set(
+
+        'Biển số xe không được vượt quá 20 ký tự.'
+
+      );
+
+      return;
+
+    }
+
+    this.error.set('');
+
+    this.selectionMessage.set('');
+
+    this.submitting.set(true);
+
+    this.slotsReady.set(false);
+
+    this.bookingService.createBooking({
+
+      slot_id: slot.id,
+
+      license_plate: licensePlate || undefined
+
+    })
+    .pipe(
+
+      timeout(20000),
+
+      takeUntilDestroyed(this.destroyRef),
+
+      finalize(() => {
+
+        this.submitting.set(false);
+
+        this.flushPendingRefresh();
+
+      })
+
+    )
+    .subscribe({
+
+      next: booking => {
+
+        this.selectedSlotId.set(null);
+
+        // Giữ Router State để tương thích
+        // với ConfirmationComponent hiện tại.
+
+        this.router.navigate(
+
+          ['/booking/confirmation'],
+
+          {
+
+            queryParams: {
+
+              bookingId: booking.id
+
+            },
+
+            state: {
+
+              booking: booking
+
+            }
+
+          }
+
+        ).then(navigated => {
+
+          if (!navigated && !this.destroyRef.destroyed) {
+
+            this.bookingUncertain.set(true);
+
+            this.error.set(
+
+              'Backend đã trả về thông tin đặt chỗ, ' +
+
+              'nhưng không thể mở trang xác nhận. ' +
+
+              'Vui lòng kiểm tra lịch sử.'
+
+            );
+
+            this.requestRefresh();
+
+          }
+
+        }).catch(() => {
+
+          if (this.destroyRef.destroyed) return;
+
+          this.bookingUncertain.set(true);
+
+          this.error.set(
+
+            'Không thể mở trang xác nhận. ' +
+
+            'Vui lòng kiểm tra lịch sử đặt chỗ.'
+
+          );
+
+          this.requestRefresh();
+
+        });
+
+      },
+
+      error: err => {
+
+        const uncertain =
+
+          err?.status === 0 ||
+
+          err?.status === 408 ||
+
+          err?.status >= 500 ||
+
+          err?.name === 'TimeoutError';
+
+        if (uncertain) {
+
+          this.bookingUncertain.set(true);
+
+          this.error.set(
+
+            'Chưa xác định được kết quả đặt chỗ. ' +
+
+            'Yêu cầu có thể đã được Backend xử lý. ' +
+
+            'Không gửi lại trước khi kiểm tra lịch sử.'
+
+          );
+
+        } else {
+
+          this.error.set(
+
+            this.getErrorMessage(
+
+              err,
+
+              'Đặt chỗ thất bại.'
+
+            )
+
+          );
+
+        }
+
+        this.requestRefresh();
+
+      }
+
+    });
+
+  }
+
+  // ==========================
+  // LOGOUT
+  // ==========================
 
   logout(): void {
+
+    if (this.submitting()) return;
+
     this.auth.logout();
+
+    this.router.navigateByUrl('/login');
+
   }
 
-  private localDateString(): string {
-    const now = new Date();
-    const offset = now.getTimezoneOffset();
-    return new Date(now.getTime() - offset * 60_000).toISOString().slice(0, 10);
+  // ==========================
+  // DISPLAY HELPERS
+  // ==========================
+
+  getSlotStatusLabel(status: SlotStatus): string {
+
+    const labels: Record<SlotStatus, string> = {
+
+      AVAILABLE: 'Còn trống',
+
+      RESERVED: 'Đã đặt',
+
+      OCCUPIED: 'Có xe'
+
+    };
+
+    return labels[status] ?? status;
+
   }
+
+  getSlotIcon(status: SlotStatus): string {
+
+    const icons: Record<SlotStatus, string> = {
+
+      AVAILABLE: 'pi-check-circle',
+
+      RESERVED: 'pi-clock',
+
+      OCCUPIED: 'pi-car'
+
+    };
+
+    return icons[status] ?? 'pi-question-circle';
+
+  }
+
+  formatDate(value?: string | null): string {
+
+    if (!value) return '—';
+
+    const normalized =
+
+      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
+
+        ? value
+
+        : value + 'Z';
+
+    const date = new Date(normalized);
+
+    if (Number.isNaN(date.getTime())) {
+
+      return '—';
+
+    }
+
+    return date.toLocaleString('vi-VN', {
+
+      timeZone: 'Asia/Ho_Chi_Minh'
+
+    });
+
+  }
+
+  // ==========================
+  // ERROR HANDLING
+  // ==========================
+
+  private getErrorMessage(
+    err: any,
+    fallback: string
+  ): string {
+
+    if (err?.status === 0) {
+
+      return 'Không thể kết nối Backend.';
+
+    }
+
+    if (err?.name === 'TimeoutError') {
+
+      return 'Backend phản hồi quá thời gian chờ.';
+
+    }
+
+    if (err?.status === 401) {
+
+      return 'Phiên đăng nhập không hợp lệ.';
+
+    }
+
+    if (err?.status === 403) {
+
+      return 'Bạn không có quyền thực hiện thao tác này.';
+
+    }
+
+    const detail = err?.error?.detail;
+
+    if (typeof detail === 'string') {
+
+      return detail;
+
+    }
+
+    if (Array.isArray(detail)) {
+
+      return detail.map(
+
+        item => item.msg || 'Dữ liệu không hợp lệ'
+
+      ).join('; ');
+
+    }
+
+    if (err?.status === 409) {
+
+      return 'Không thể đặt chỗ do xung đột trạng thái. ' +
+
+        'Vui lòng kiểm tra slot và lịch sử đặt chỗ.';
+
+    }
+
+    return fallback;
+
+  }
+
 }

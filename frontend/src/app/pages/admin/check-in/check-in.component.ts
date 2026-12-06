@@ -9,6 +9,7 @@ import {
 } from '@angular/core';
 
 import { FormsModule } from '@angular/forms';
+import { QrScannerComponent } from './qr-scanner.component';
 
 import {
   finalize,
@@ -46,7 +47,7 @@ import {
 @Component({
   selector: 'app-admin-check-in',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, QrScannerComponent],
 
   template: `
     <div class="checkin-page">
@@ -222,10 +223,7 @@ import {
 
           <h2>Khách hàng đã đặt chỗ</h2>
 
-          <div class="camera-placeholder">
-            <i class="pi pi-qrcode"></i>
-            <span>Nhập QR Token hoặc dùng máy quét</span>
-          </div>
+          <app-qr-scanner (scanned)="qrToken = $event" />
 
           <div class="manual-section">
 

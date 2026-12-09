@@ -226,13 +226,13 @@ Các sự kiện khác giữ nguyên tên và dữ liệu.
 
 | Việc | Mã | Làm gì | Xong khi |
 |---|---|---|---|
-| W1 | F1 | ESP32: dùng thẳng macro trong `config.h` hoặc đổi tên biến; sửa `CLIENT_ID` thành `MQTT_CLIENT_ID` | Compile được với `config.example.h` đổi tên thành `config.h` |
-| W2 | F3 | STM32: thay `cmd_buf`/`cmd_ready` bằng hàng đợi vòng 8 dòng × 64 byte, ghi trong ngắt và đọc trong `Task_Command`. Hàng đợi đầy thì bỏ lệnh cũ nhất và ghi log | Gửi 5 lệnh liên tiếp không cách nhau → thực hiện đủ 5 |
-| W3 | F5 | Gửi UID đủ độ dài mà RC522 trả về. Tạo chuỗi `SLOTS` bằng vòng lặp theo `SLOT_COUNT`. Lưu ý: thẻ 4 byte giữ nguyên UID; thẻ 7 byte đã đăng ký trước đây (đang lưu 8 ký tự bị cắt) sẽ có UID mới, phải đăng ký lại | Thẻ 7 byte gửi 14 ký tự hex |
-| W4 | N15 | Nhịp tim `SLOTS` 10 giây, vẫn gửi ngay khi có thay đổi | — |
-| W5 | N16 | Gửi `SLOTS` dạng mới kèm khoảng cách (0.2). Tổng độ dài ≤ 63 ký tự. Đặt sau cờ `#define APP_SLOTS_WITH_DISTANCE 0` trong `app_config.h`; **chỉ đổi thành 1 sau khi BE-A (A7) đã deploy** | Cờ = 0: gửi dạng cũ. Cờ = 1: gửi dạng mới |
-| W6 | Mục 0.2 | Xử lý `SCAN_OK`. Mọi phản hồi trong 4 lệnh `OPEN_GATE`/`DENY`/`FEE`/`SCAN_OK` đều kết thúc trạng thái chờ | Quẹt thẻ khi bảo vệ đang mở Check-in → bíp ngắn, LCD "DA NHAN THE", không báo "SERVER TIMEOUT" |
-| W7 | Tài liệu | Sửa chú thích đầu `main.c`: trỏ tới mục 0.2 của file này thay cho `docs/UART_PROTOCOL.md` (file đó không tồn tại) | — |
+| W1 ✅ | F1 | **Đã làm (2026-12-10), build thử bằng PlatformIO.** ESP32: dùng thẳng macro trong `config.h` hoặc đổi tên biến; sửa `CLIENT_ID` thành `MQTT_CLIENT_ID` | Compile được với `config.example.h` đổi tên thành `config.h` |
+| W2 ✅ | F3 | **Đã làm (2026-12-10).** STM32: thay `cmd_buf`/`cmd_ready` bằng hàng đợi vòng 8 ô × 64 byte (dùng được 7 ô), ghi trong ngắt và đọc hết trong `Task_Command`. Hàng đợi đầy thì bỏ lệnh **mới** (ngắt không được đụng vào chỉ số của vòng lặp chính) và ghi log `[UART] Hang doi lenh day` | Gửi 5 lệnh liên tiếp không cách nhau → thực hiện đủ 5 |
+| W3 ✅ | F5 | **Đã làm (2026-12-10).** `mfrc522.c` đọc UID 4/7/10 byte theo chuẩn cascade ISO 14443A (anticollision + SELECT từng tầng). Gửi UID đủ độ dài mà RC522 trả về. Tạo chuỗi `SLOTS` bằng vòng lặp theo `SLOT_COUNT`. Lưu ý: thẻ 4 byte giữ nguyên UID; thẻ 7 byte đã đăng ký trước đây (đang lưu 8 ký tự bị cắt) sẽ có UID mới, phải đăng ký lại | Thẻ 7 byte gửi 14 ký tự hex |
+| W4 ✅ | N15 | **Đã làm** (`SYNC_PERIOD_MS = 10000`). Nhịp tim `SLOTS` 10 giây, vẫn gửi ngay khi có thay đổi | — |
+| W5 ✅ | N16 | **Đã làm, cờ đang = 0.** Gửi `SLOTS` dạng mới kèm khoảng cách (0.2). Tổng độ dài ≤ 63 ký tự. Đặt sau cờ `#define APP_SLOTS_WITH_DISTANCE 0` trong `app_config.h`; **chỉ đổi thành 1 sau khi BE-A (A7) đã deploy** | Cờ = 0: gửi dạng cũ. Cờ = 1: gửi dạng mới |
+| W6 ✅ | Mục 0.2 | **Đã làm (2026-12-10).** Xử lý `SCAN_OK`. Mọi phản hồi trong 4 lệnh `OPEN_GATE`/`DENY`/`FEE`/`SCAN_OK` đều kết thúc trạng thái chờ | Quẹt thẻ khi bảo vệ đang mở Check-in → bíp ngắn, LCD "DA NHAN THE", không báo "SERVER TIMEOUT" |
+| W7 ✅ | Tài liệu | **Đã làm.** Sửa chú thích đầu `main.c`: trỏ tới mục 0.2 của file này thay cho `docs/UART_PROTOCOL.md` (file đó không tồn tại) | — |
 
 ---
 

@@ -145,14 +145,14 @@ Các sự kiện khác giữ nguyên tên và dữ liệu.
 | Khoảng cách tối thiểu giữa 2 lệnh gửi xuống mạch | 150 ms | Backend |
 | Hàng đợi lệnh trên STM32 | 8 dòng × 64 byte | Firmware |
 | Nhịp tim `SLOTS` | 10 giây | Firmware |
-| Cầu nối USB Serial | Mặc định **tắt** (`ENABLE_USB_SERIAL_BRIDGE=false`) | Backend |
+| Cầu nối USB Serial | Mặc định **bật** (`ENABLE_USB_SERIAL_BRIDGE=true`), đặt `false` để tắt | Backend |
 | WebSocket kết nối lại | Không giới hạn số lần, chờ tối đa 30 giây giữa 2 lần | Frontend |
 
 ### 0.6. Làm việc song song khi bên kia chưa xong
 
 - **Frontend gọi API mới:** nếu API trả 404 hoặc thiếu trường thì giao diện vẫn chạy. Cụ thể: không có `/config` thì ẩn phần giá; `/bookings` trả 404 thì hiện "Chức năng đang được cập nhật"; thiếu `distance_measured` thì coi là `true`.
 - **Backend mới với firmware cũ:** vẫn phải chạy đúng, nhờ các quy tắc ở mục 0.2.
-- **Firmware mới với backend cũ:** vẫn phải chạy đúng. Lệnh `SCAN_OK` chưa có cũng không sao, dạng `SLOTS` mới chỉ gửi khi đã nạp bản firmware mới.
+- **Firmware mới với backend cũ:** vẫn phải chạy đúng. Backend cũ chưa gửi `SCAN_OK` thì firmware không bị ảnh hưởng. Riêng `SLOTS` dạng mới thì backend cũ **không đọc được** (gặp `1;8` là báo lỗi và bỏ cả bản tin), nên firmware chỉ gửi dạng mới khi bật cờ `APP_SLOTS_WITH_DISTANCE`, mặc định tắt (W5).
 - **Test không cần mạch:** dùng simulator mới (BE-A, việc A9).
 
 ---
@@ -170,7 +170,7 @@ Các sự kiện khác giữ nguyên tên và dữ liệu.
 | A5 | N4 | `dispatch` chỉ gửi lệnh LED khi `status` của slot thực sự thay đổi | Cập nhật khoảng cách không sinh lệnh `RESERVE`/`CANCEL` |
 | A6 | N5, N9, N3 | Cột `slots.hw_index` (migration 004 gán theo thứ tự `id`, duy nhất). Lệnh LED, `SLOTS`, `RESERVE`/`CANCEL` đều dùng `hw_index`. `POST /slots` theo 0.3e. `GET /slots` chỉ đọc, không mở transaction ghi | Tạo slot có `hw_index = 4` khi `SLOT_COUNT = 3` → 422 |
 | A7 | N15, N16 | `SLOTS` giống lần trước thì bỏ qua, không ghi DB. Đọc cả 2 dạng `SLOTS` (0.2). Có số đo thì lưu `distance_cm` và `distance_measured = true`, không có thì `false` | Gửi 10 lần cùng một `SLOTS` → chỉ 1 lần ghi DB |
-| A8 | F4, N7 | Cầu nối USB Serial chỉ chạy khi `ENABLE_USB_SERIAL_BRIDGE=true`. Trên Windows thì ghi log cảnh báo "không hỗ trợ". Thêm biến vào `.env.example` | Mặc định không mở cổng serial |
+| A8 | F4, N7 | Cầu nối USB Serial mặc định **bật** (`ENABLE_USB_SERIAL_BRIDGE=true`, đặt `false` để tắt). Chống xử lý trùng: (1) tách cờ online của gateway MQTT và của USB (hiện USB cũng đặt `gateway_online = true`); khi gateway MQTT đang online (có bản tin trong 30 giây gần nhất hoặc trạng thái `online`) thì **bỏ qua** `RFID:` và `SLOTS:` đọc từ USB, chỉ ghi log; (2) bỏ lần quẹt trùng UID trong vòng 2 giây, bất kể nguồn. Trên Windows thì ghi log cảnh báo "không hỗ trợ". Ghi trong README: cầu nối chỉ dùng khi cắm **USB của ESP32** và ESP32 **không** kết nối MQTT. Cổng USB của STM32 chỉ có chiều đọc log, lệnh gửi qua đó không tới mạch. Thêm biến vào `.env.example` | Mặc định mở cổng serial. Cắm USB của STM32 trong lúc ESP32 online qua MQTT: mỗi lần quẹt chỉ xử lý 1 lần |
 | A9 | Test | Viết lại `hardware_simulator.py` theo giao thức text ở 0.2: gửi `RFID:`, `SLOTS:`, `BOOT`; nhận và in lệnh xuống. Có tùy chọn `--single-slot` mô phỏng firmware cũ (lệnh tới khi chưa xử lý xong thì bị bỏ) | Chạy được toàn bộ luồng 0.1 mà không cần mạch |
 | A10 | N11 | Migration 004: `parking_sessions.total_fee` đổi thành `NOT NULL DEFAULT 0`, cập nhật các dòng `NULL` | `/gate/sessions` không còn lỗi 500 |
 
@@ -228,9 +228,9 @@ Các sự kiện khác giữ nguyên tên và dữ liệu.
 |---|---|---|---|
 | W1 | F1 | ESP32: dùng thẳng macro trong `config.h` hoặc đổi tên biến; sửa `CLIENT_ID` thành `MQTT_CLIENT_ID` | Compile được với `config.example.h` đổi tên thành `config.h` |
 | W2 | F3 | STM32: thay `cmd_buf`/`cmd_ready` bằng hàng đợi vòng 8 dòng × 64 byte, ghi trong ngắt và đọc trong `Task_Command`. Hàng đợi đầy thì bỏ lệnh cũ nhất và ghi log | Gửi 5 lệnh liên tiếp không cách nhau → thực hiện đủ 5 |
-| W3 | F5 | Gửi UID đủ độ dài mà RC522 trả về. Tạo chuỗi `SLOTS` bằng vòng lặp theo `SLOT_COUNT` | Thẻ 7 byte gửi 14 ký tự hex |
+| W3 | F5 | Gửi UID đủ độ dài mà RC522 trả về. Tạo chuỗi `SLOTS` bằng vòng lặp theo `SLOT_COUNT`. Lưu ý: thẻ 4 byte giữ nguyên UID; thẻ 7 byte đã đăng ký trước đây (đang lưu 8 ký tự bị cắt) sẽ có UID mới, phải đăng ký lại | Thẻ 7 byte gửi 14 ký tự hex |
 | W4 | N15 | Nhịp tim `SLOTS` 10 giây, vẫn gửi ngay khi có thay đổi | — |
-| W5 | N16 | Gửi `SLOTS` dạng mới kèm khoảng cách (0.2). Tổng độ dài ≤ 63 ký tự | — |
+| W5 | N16 | Gửi `SLOTS` dạng mới kèm khoảng cách (0.2). Tổng độ dài ≤ 63 ký tự. Đặt sau cờ `#define APP_SLOTS_WITH_DISTANCE 0` trong `app_config.h`; **chỉ đổi thành 1 sau khi BE-A (A7) đã deploy** | Cờ = 0: gửi dạng cũ. Cờ = 1: gửi dạng mới |
 | W6 | Mục 0.2 | Xử lý `SCAN_OK`. Mọi phản hồi trong 4 lệnh `OPEN_GATE`/`DENY`/`FEE`/`SCAN_OK` đều kết thúc trạng thái chờ | Quẹt thẻ khi bảo vệ đang mở Check-in → bíp ngắn, LCD "DA NHAN THE", không báo "SERVER TIMEOUT" |
 | W7 | Tài liệu | Sửa chú thích đầu `main.c`: trỏ tới mục 0.2 của file này thay cho `docs/UART_PROTOCOL.md` (file đó không tồn tại) | — |
 
@@ -242,3 +242,4 @@ Các sự kiện khác giữ nguyên tên và dữ liệu.
 2. Merge theo thứ tự tùy ý: các gói không sửa trùng file, và mục 0.6 bảo đảm chạy được dù bên kia chưa merge.
 3. Một buổi test chung với mạch thật sau khi BE-A merge, theo kịch bản ở mục 0.1: cấp thẻ bằng cách quẹt → vào → ra → trả tiền → để barrier đóng → quẹt lại trong 3 phút.
 4. Sau khi W2 (F3) đã nạp vào mạch, có thể giảm khoảng cách 150 ms ở A4 xuống, nhưng không bắt buộc.
+5. Sau khi A7 đã deploy, bật `APP_SLOTS_WITH_DISTANCE = 1` (W5) và nạp lại STM32.

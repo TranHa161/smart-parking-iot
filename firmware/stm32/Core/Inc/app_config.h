@@ -27,8 +27,12 @@
 #define RFID_LOCKOUT_MS             1500U  /* khoang nghi sau khi doc duoc 1 the        */
 
 /* ---- Giao tiep voi ESP32 ----------------------------------------------- */
-#define SYNC_PERIOD_MS              1000U  /* gui SLOTS dinh ky (heartbeat)            */
+#define SYNC_PERIOD_MS              10000U /* gui SLOTS dinh ky (heartbeat); van gui ngay khi doi trang thai */
 #define SERVER_REPLY_TIMEOUT_MS     5000U  /* cho server tra loi sau khi quet the       */
+/* 1 = gui "SLOTS:s1,s2,s3;d1,d2,d3" kem khoang cach (cm, 999 = do loi).
+ * 0 = gui dang cu "SLOTS:s1,s2,s3". CHI bat 1 khi backend da doc duoc dang moi
+ *     (viec A7 trong docs/task-split-2026-12-10.md), neu khong backend bo ca ban tin. */
+#define APP_SLOTS_WITH_DISTANCE     0
 
 /* ---- Giao dien LCD ------------------------------------------------------ */
 #define UI_MSG_MS                   2500U  /* thoi gian hien thong bao                 */

@@ -5,10 +5,10 @@
  *  ESP32           <--Wi-Fi / MQTT----->  Mosquitto (server)
  *
  * ESP32 KHONG xu ly nghiep vu: chi chuyen nguyen dong text giua UART va MQTT.
- * Giao thuc cac dong: xem docs/UART_PROTOCOL.md trong project STM32.
+ * Giao thuc cac dong: xem docs/task-split-2026-12-10.md, muc 0.2.
  *
  *   STM32 -> server : topic  parking/gate/up      (RFID:..., SLOTS:..., BOOT)
- *   server -> STM32 : topic  parking/gate/down    (OPEN_GATE, DENY, FEE:..., RESERVE:n, CANCEL:n, SYNC)
+ *   server -> STM32 : topic  parking/gate/down    (OPEN_GATE, DENY, FEE:..., RESERVE:n, CANCEL:n, SCAN_OK, SYNC)
  *   trang thai      : topic  parking/gate/status  ("online"/"offline", retained, co LWT)
  *
  * Thu vien can cai (Library Manager): "PubSubClient" cua Nick O'Leary.
@@ -19,18 +19,21 @@
 #include "config.h"
 
 // ======================= CAU HINH: SUA CHO PHU HOP =======================
-const char*    WIFI_SSID = WIFI_SSID;
-const char*    WIFI_PASS = WIFI_PASS;
-
-const uint16_t MQTT_PORT = MQTT_PORT;
-const char* MQTT_HOST = MQTT_HOST;
-const char* MQTT_USER = MQTT_USER;
-const char* MQTT_PASS = MQTT_PASS;
-const char*    CLIENT_ID   = CLIENT_ID;
-
-const char*    TOPIC_UP     = TOPIC_UP;
-const char*    TOPIC_DOWN   = TOPIC_DOWN;
-const char*    TOPIC_STATUS = TOPIC_STATUS;
+// Wi-Fi, MQTT, topic: khai bao bang macro trong config.h (copy tu config.example.h).
+// Dung thang macro; KHONG khai bao "const char* WIFI_SSID = WIFI_SSID;" vi trung ten
+// macro se thanh "const char* "..." = "...";" va khong compile duoc.
+#ifndef MQTT_CLIENT_ID
+#define MQTT_CLIENT_ID  "parking-gateway-1"
+#endif
+#ifndef TOPIC_UP
+#define TOPIC_UP        "parking/gate/up"
+#endif
+#ifndef TOPIC_DOWN
+#define TOPIC_DOWN      "parking/gate/down"
+#endif
+#ifndef TOPIC_STATUS
+#define TOPIC_STATUS    "parking/gate/status"
+#endif
 
 #define UART_RX_PIN     16      // noi voi PA9  (TX STM32)
 #define UART_TX_PIN     17      // noi voi PA10 (RX STM32)
@@ -104,7 +107,7 @@ void mqttTask() {
     lastMqttAttempt = now;
 
     Serial.print("[MQTT] connecting... ");
-    bool ok = mqtt.connect(CLIENT_ID,
+    bool ok = mqtt.connect(MQTT_CLIENT_ID,
                            MQTT_USER[0] ? MQTT_USER : nullptr,
                            MQTT_USER[0] ? MQTT_PASS : nullptr,
                            TOPIC_STATUS, 1, true, "offline");   // Last Will: offline

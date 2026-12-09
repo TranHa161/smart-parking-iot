@@ -1,0 +1,36 @@
+{
+    // Nap firmware bang ST-Link (cong USB cua board Nucleo). Build truoc bang nut Build
+    // cua CMake/STM32Cube, roi Terminal > Run Task > "STM32: Nap firmware".
+    // Neu bao khong tim thay STM32_Programmer_CLI: sua "programmerDir" ben duoi cho dung
+    // phien ban trong %LOCALAPPDATA%\stm32cube\bundles\ (programmer, cmake, ninja).
+    "version": "2.0.0",
+    "options": {
+        "env": {
+            "programmerDir": "${env:LOCALAPPDATA}/stm32cube/bundles/programmer/2.24.0+st.1/bin",
+            "PATH": "${env:LOCALAPPDATA}/stm32cube/bundles/cmake/4.4.3+st.1/bin;${env:LOCALAPPDATA}/stm32cube/bundles/ninja/1.13.2+st.1/bin;${env:PATH}"
+        }
+    },
+    "tasks": [
+        {
+            "label": "STM32: Nap firmware",
+            "type": "shell",
+            "command": "& \"$env:programmerDir/STM32_Programmer_CLI.exe\" -c port=SWD mode=UR -w \"${workspaceFolder}/build/Debug/Smart_Parking_STM32.elf\" -v -rst",
+            "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] } },
+            "problemMatcher": []
+        },
+        {
+            "label": "STM32: Build + Nap",
+            "dependsOrder": "sequence",
+            "dependsOn": ["STM32: Build", "STM32: Nap firmware"],
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "STM32: Build",
+            "type": "shell",
+            "command": "cmake --preset Debug; if ($?) { cmake --build --preset Debug }",
+            "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-Command"] } },
+            "problemMatcher": ["$gcc"]
+        }
+    ]
+}

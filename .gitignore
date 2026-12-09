@@ -44,6 +44,8 @@ firmware/stm32/Release/
 firmware/stm32/.settings/
 firmware/stm32/*.launch
 firmware/stm32/*.bin
+firmware/stm32/build/
+firmware/esp32/.pio/
 *.o
 *.elf
 *.hex
@@ -66,3 +68,4 @@ Thumbs.db
 .vscode/
 *.db
 
+!firmware/stm32/.vscode/

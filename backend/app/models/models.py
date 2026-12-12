@@ -1,6 +1,6 @@
 from app.core.time import utc_now
 import enum
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Float, ForeignKey, Enum, Index, text, true
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Float, ForeignKey, Enum, Index, text, true, false
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -65,9 +65,11 @@ class Slot(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     code = Column(String(50), unique=True, nullable=False)     # Vd: "A1", "A2", "Slot 1"
+    hw_index = Column(Integer, unique=True, nullable=False)    # Chỉ số cảm biến/LED trên mạch (1..SLOT_COUNT)
     status = Column(Enum(SlotStatus), default=SlotStatus.AVAILABLE, nullable=False)
     sensor_id = Column(String(50), nullable=True)             # ID cảm biến HC-SR04
     distance_cm = Column(Float, default=0.0)                  # Khoảng cách hiện tại từ HC-SR04
+    distance_measured = Column(Boolean, nullable=False, default=False, server_default=false())
     physical_occupied = Column(Boolean, nullable=False, default=False)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
@@ -124,7 +126,7 @@ class ParkingSession(Base):
     paid_at = Column(DateTime, nullable=True)
     time_out = Column(DateTime, nullable=True)
     
-    total_fee = Column(Integer, default=0)
+    total_fee = Column(Integer, nullable=False, default=0, server_default=text("0"))
     payment_status = Column(Enum(PaymentStatus), default=PaymentStatus.UNPAID, nullable=False)
     guard_confirmed = Column(Boolean, default=False)
     guard_note = Column(String(255), nullable=True)
@@ -142,6 +144,7 @@ class GateEventType(str, enum.Enum):
     EXIT_REQUESTED = "EXIT_REQUESTED"      # quẹt OUT, báo phí
     PAYMENT_CONFIRMED = "PAYMENT_CONFIRMED"
     VEHICLE_EXITED = "VEHICLE_EXITED"
+    EXIT_REOPEN = "EXIT_REOPEN"            # mở lại cổng trong khoảng ân hạn sau khi trả tiền
     DENIED = "DENIED"                      # thẻ bị từ chối
     BARRIER_OVERRIDE = "BARRIER_OVERRIDE"  # mở/đóng barrier thủ công
     BOOKING_CANCELLED = "BOOKING_CANCELLED"

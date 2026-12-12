@@ -1,26 +1,28 @@
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.database import get_db
 from app.core.security import require_staff
+from app.core.time import format_utc_iso
 from app.models.models import ParkingSession, RfidCard, SessionStatus, User
 from app.schemas.schemas import (
-    GateRfidEvent,
     BarrierControlRequest,
-    PaymentConfirmRequest,
-    ParkingSessionResponse,
     CardCreate,
-    WalkInCreate,
     ExitConfirmRequest,
+    GateRfidEvent,
+    ParkingSessionResponse,
+    PaymentConfirmRequest,
+    WalkInCreate,
 )
 from app.services.gate_service import (
+    assign_walk_in,
+    confirm_exit,
+    confirm_payment,
+    override_barrier as override_barrier_service,
     process_rfid_swipe,
     register_card,
-    assign_walk_in,
-    confirm_payment,
-    confirm_exit,
-    override_barrier as override_barrier_service,
 )
 from app.services.mqtt_service import mqtt_service
 
@@ -33,11 +35,9 @@ async def get_gateway_status(_actor: User = Depends(require_staff)):
     return {
         "mqtt_connected": mqtt_service.is_connected,
         "gateway_online": mqtt_service.gateway_online,
-        "gateway_last_seen": (
-            mqtt_service.gateway_last_seen.isoformat()
-            if mqtt_service.gateway_last_seen
-            else None
-        ),
+        "mqtt_gateway_online": mqtt_service.is_mqtt_gateway_online(),
+        "usb_gateway_online": mqtt_service.usb_gateway_online,
+        "gateway_last_seen": format_utc_iso(mqtt_service.gateway_last_seen),
     }
 
 
@@ -101,7 +101,7 @@ async def confirm_vehicle_passage(
     payload: ExitConfirmRequest,
     actor: User = Depends(require_staff),
 ):
-    """[Guard/Admin] Xác nhận xe đã qua cổng ra, hoàn trả thẻ và sức chứa."""
+    """[Guard/Admin] Giữ lại để đóng các phiên PAID cũ (tương thích ngược)."""
     return await confirm_exit(payload.session_id, actor_id=actor.id, source="WEB")
 
 

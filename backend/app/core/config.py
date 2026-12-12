@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     HOURLY_RATE: int = Field(10000, gt=0)  # 10.000 VNĐ / giờ
     # Số slot của mô hình — phải khớp SLOT_COUNT trong firmware/stm32/Core/Inc/app_config.h
     SLOT_COUNT: int = Field(3, gt=0, le=50)
+    # Khoảng ân hạn mở lại cổng sau khi trả tiền (N2)
+    EXIT_REOPEN_WINDOW_MINUTES: int = Field(3, gt=0)
+    EXIT_REOPEN_MAX: int = Field(3, gt=0)
+    # Điều tiết lệnh gửi xuống mạch (F3) & chống quẹt trùng (F4)
+    GATEWAY_CMD_INTERVAL_MS: int = Field(150, ge=0)
+    RFID_DEDUP_SECONDS: float = Field(2.0, ge=0.0)
+    # Cầu nối USB Serial trực tiếp (chỉ dùng khi cắm USB của ESP32 và ESP32 không online MQTT)
+    ENABLE_USB_SERIAL_BRIDGE: bool = True
     # Múi giờ dùng cho báo cáo (DB lưu UTC). Việt Nam = +7
     REPORT_TZ_OFFSET_HOURS: int = Field(7, ge=-12, le=14)
 

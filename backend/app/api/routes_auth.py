@@ -11,6 +11,7 @@ from app.schemas.schemas import (
     PasswordChangeRequest,
     PasswordResetRequest,
     UserLoginRequest,
+    UserProfileUpdate,
     UserRegisterRequest,
     UserResponse,
     UserStatusUpdate,
@@ -23,6 +24,7 @@ from app.services.auth_service import (
     change_own_password,
     login_user,
     register_user,
+    update_own_profile,
 )
 
 router = APIRouter(prefix="/auth", tags=["Auth - Đăng ký, Đăng nhập & Quản trị"])
@@ -48,6 +50,16 @@ async def login(payload: UserLoginRequest, db: AsyncSession = Depends(get_db)):
 @router.get("/me", response_model=UserResponse)
 async def get_me(current_user: User = Depends(get_current_user)):
     return current_user
+
+
+@router.patch("/me", response_model=UserResponse)
+async def update_me(
+    payload: UserProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Cập nhật tên và/hoặc SĐT của người dùng đang đăng nhập (B3 / U14)."""
+    return await update_own_profile(db, current_user, name=payload.name, phone=payload.phone)
 
 
 @router.post("/change-password")

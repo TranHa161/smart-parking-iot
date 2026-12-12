@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -6,13 +7,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.database import engine, AsyncSessionLocal
+from app.core.database import AsyncSessionLocal, engine
 from app.core.security import hash_password, is_staff, user_from_token
 from app.models.models import Slot, SlotStatus, User, UserRole
+from app.services import parking_state
 from app.services.mqtt_service import mqtt_service
 from app.services.scheduler import start_booking_expiration_scheduler
 from app.api.websocket import ws_manager
-from app.api import routes_slots, routes_booking, routes_gate, routes_auth, routes_reports
+from app.api import routes_auth, routes_booking, routes_config, routes_gate, routes_reports, routes_slots
 
 # Cấu hình logging
 logging.basicConfig(
@@ -34,8 +36,10 @@ async def init_default_data():
             demo_slots = [
                 Slot(
                     code=f"Slot {i}",
+                    hw_index=i,
                     sensor_id=f"HCSR04_{i:02d}",
                     status=SlotStatus.AVAILABLE,
+                    distance_measured=False,
                 )
                 for i in range(1, count + 1)
             ]
@@ -91,14 +95,14 @@ async def lifespan(app: FastAPI):
 
     # Apply schema changes explicitly with alembic before starting the app.
     from app.models.models import ParkingControl
-    async with AsyncSessionLocal() as db:
+    async with parking_state.AsyncSessionLocal() as db:
         if not await db.get(ParkingControl, 1):
             raise RuntimeError("Run alembic upgrade head before starting the backend")
 
     # 2. Khởi tạo dữ liệu mẫu
     await init_default_data()
 
-    # 3. Kết nối MQTT Broker
+    # 3. Kết nối MQTT Broker & khởi động hàng đợi lệnh
     loop = asyncio.get_running_loop()
     mqtt_service.set_event_loop(loop)
     mqtt_service.connect()
@@ -112,6 +116,7 @@ async def lifespan(app: FastAPI):
         scheduler_task.cancel()
         with suppress(asyncio.CancelledError):
             await scheduler_task
+        await mqtt_service.stop_command_worker()
         mqtt_service.disconnect()
         await engine.dispose()
 
@@ -133,6 +138,7 @@ app.add_middleware(
 )
 
 # Đăng ký các API Routers
+app.include_router(routes_config.router, prefix=settings.API_V1_STR)
 app.include_router(routes_auth.router, prefix=settings.API_V1_STR)
 app.include_router(routes_slots.router, prefix=settings.API_V1_STR)
 app.include_router(routes_booking.router, prefix=settings.API_V1_STR)
@@ -147,7 +153,7 @@ async def root():
         "status": "Running",
         "docs_url": "/docs",
         "mqtt_broker": f"{settings.MQTT_BROKER_HOST}:{settings.MQTT_BROKER_PORT}",
-        "booking_timeout_minutes": settings.BOOKING_EXPIRATION_MINUTES
+        "booking_timeout_minutes": settings.BOOKING_EXPIRATION_MINUTES,
     }
 
 
@@ -173,12 +179,12 @@ async def staff_websocket_endpoint(
     websocket: WebSocket,
     token: str = Query(default=""),
 ):
-    """Kênh WebSocket nội bộ cho Bảo vệ & Admin (nhận đủ sự kiện quẹt thẻ, thu phí, override)."""
+    """Kênh WebSocket nội bộ cho Bảo vệ & Admin (nhận đủ sự kiện & bản tin ISSUE_MODE)."""
     if not token:
         await websocket.accept()
         await websocket.close(code=1008)
         return
-    async with AsyncSessionLocal() as db:
+    async with parking_state.AsyncSessionLocal() as db:
         try:
             user = await user_from_token(db, token)
         except HTTPException:
@@ -194,6 +200,15 @@ async def staff_websocket_endpoint(
     try:
         while True:
             data = await websocket.receive_text()
-            logger.info(f"WebSocket staff nhận từ client ({user.email}): {data}")
+            try:
+                msg = json.loads(data)
+            except ValueError:
+                continue
+            if (
+                isinstance(msg, dict)
+                and msg.get("type") == "ISSUE_MODE"
+                and isinstance(msg.get("enabled"), bool)
+            ):
+                ws_manager.set_issue_mode(websocket, msg["enabled"])
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket)

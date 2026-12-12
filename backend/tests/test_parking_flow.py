@@ -64,17 +64,23 @@ async def test_booked_vehicle_full_flow(db):
         assert (await session.get(ParkingSession, sid)).time_out is None
     paid = await confirm_payment(sid, 'Đã thu tiền')
     assert paid['command_sent']
-    assert (await confirm_payment(sid))['duplicate']
+    assert paid['status'] == 'EXITED'
+    assert paid['card_released'] is True
+    assert paid['duplicate'] is False
+    dup_pay = await confirm_payment(sid)
+    assert dup_pay['duplicate'] is True
+    assert dup_pay['command_sent'] is False
     assert mqtt_service.publish_barrier_command.call_count == 2
     async with db() as session:
-        assert (await session.get(ParkingSession, sid)).time_out is None
-        assert (await session.get(RfidCard, 1)).status == 'IN_USE'
-    await confirm_exit(sid)
-    assert (await confirm_exit(sid))['duplicate']
-    async with db() as session:
+        ps = await session.get(ParkingSession, sid)
+        assert ps.status == SessionStatus.EXITED
+        assert ps.time_out is not None
+        assert ps.paid_at is not None
         assert (await session.get(Slot, 1)).status == SlotStatus.AVAILABLE
         assert (await session.get(RfidCard, 1)).status == 'ACTIVE'
-        assert (await session.get(ParkingSession, sid)).payment_status == PaymentStatus.PAID
+        assert ps.payment_status == PaymentStatus.PAID
+    # confirm_exit vẫn tồn tại cho phiên PAID cũ; với phiên đã EXITED trả duplicate=True
+    assert (await confirm_exit(sid))['duplicate'] is True
 
 
 async def test_expired_qr_releases_slot_even_before_scheduler(db):
@@ -295,10 +301,11 @@ async def test_malformed_occupancy_does_not_release_hold(db):
 
 async def test_esp32_stm32_gateway_text_protocol(db, monkeypatch):
     from unittest.mock import Mock
-    from app.core.config import Settings
+    from app.core.config import Settings, settings
 
     down_mock = Mock(return_value=True)
     monkeypatch.setattr(mqtt_service, 'publish_gateway_down', down_mock)
+    monkeypatch.setattr(settings, 'RFID_DEDUP_SECONDS', 0.0)
 
     # 1. Đặt chỗ trước -> Slot 1 chuyển RESERVED -> khi STM32 gửi BOOT hoặc SLOTS:0,0 sẽ nhận RESERVE:1
     booking = await create_booking('0912345678', 1)

@@ -1,6 +1,6 @@
 # Smart Parking IoT — FastAPI backend
 
-Backend cho mô hình STM32F401RE + gateway Wi-Fi + MQTT. Bản hiện tại tách xác thực QR, RFID vào, yêu cầu thanh toán và xác nhận xe đã ra.
+Backend cho mô hình STM32F401RE + ESP32 Gateway (Wi-Fi/MQTT) + Web Angular 3 vai trò (`user`, `guard`, `admin`).
 
 ## Chạy local
 
@@ -8,15 +8,14 @@ Backend cho mô hình STM32F401RE + gateway Wi-Fi + MQTT. Bản hiện tại tá
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
+# Cài đủ thư viện phát triển và kiểm thử (bắt buộc để chạy pytest):
 pip install -r requirements-dev.txt
 # Tạo .env từ .env.example nếu chưa có; giữ nguyên .env đang dùng.
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
-`DATABASE_URL` đọc từ `.env` hoặc môi trường; mặc định SQLite. Database mới được migration tạo schema và app khởi tạo 4 slot mẫu. Swagger: http://localhost:8000/docs. Muốn mô phỏng MQTT cần Mosquitto đang chạy.
-
-Database cũ: sao lưu và dừng backend trước khi chạy `alembic upgrade head`. Migration tự nhận diện schema gốc, giữ lịch sử đã thanh toán, sửa slot bị giữ bởi booking hết hạn. Nếu còn phiên cũ đang mở/chưa trả tiền hoặc booking có nhiều phiên, migration dừng để người vận hành đối soát; không tự đóng phiên, thu tiền hoặc xóa dữ liệu. Chưa có downgrade tự động; phục hồi từ bản sao lưu khi cần. Không dùng `stamp head` để bỏ qua thay đổi schema.
+`DATABASE_URL` đọc từ `.env` hoặc môi trường; mặc định SQLite (`parking.db`). Database mới được migration tạo schema (hiện ở phiên bản `004_gate_flow`) và app khởi tạo 3 slot mẫu (`hw_index = 1..SLOT_COUNT`). Swagger: http://localhost:8000/docs.
 
 ## Docker Compose
 
@@ -31,64 +30,63 @@ docker compose up -d --build
 docker compose logs -f backend
 ```
 
-Container backend đợi PostgreSQL khỏe, chạy `alembic upgrade head` rồi khởi động một worker Uvicorn (`--workers 1` để giữ trạng thái MQTT client và WebSocket trong cùng process).
+Container backend đợi PostgreSQL khỏe, chạy `alembic upgrade head` rồi khởi động một worker Uvicorn (`--workers 1` để giữ trạng thái MQTT client, hàng đợi lệnh và WebSocket trong cùng process).
 
-## Quy tắc nghiệp vụ
+## Quy tắc nghiệp vụ (Hợp đồng 0.1)
 
 - `PENDING`: giữ slot và QR trong `BOOKING_EXPIRATION_MINUTES` (mặc định 15 phút).
-- Quét QR đúng hạn: chuyển `VERIFIED`, cấp thẻ đã đăng ký, chưa tính giờ và chưa mở cổng. Mốc no-show của QR dừng tại đây.
-- Sau khi cấp thẻ, khách có `ENTRY_AUTHORIZATION_MINUTES` (mặc định 15 phút riêng) để quẹt IN. Quá hạn này, quyền vào bị hủy, thẻ và slot được hoàn trả nếu không có xe.
-- Khách vãng lai được cấp một slot nội bộ để giữ sức chứa trước khi quẹt IN. Cần đỗ đúng slot được cấp; cảm biến siêu âm không tự nhận diện xe.
-- RFID IN: chỉ dùng quyền được cấp, bắt đầu tính giờ, phát lệnh mở cổng. Quẹt lặp không tạo phiên hoặc lệnh mới.
-- RFID OUT: chốt báo phí theo giờ làm tròn lên, tối thiểu 1 giờ, chuyển `PAYMENT_PENDING`; chưa ghi `time_out`. Quẹt OUT lặp giữ nguyên báo phí. `HOURLY_RATE` mặc định 10.000 VND.
-- Xác nhận thu tiền chỉ hợp lệ sau OUT; chuyển `PAID`, phát một lệnh mở cổng ra. Yêu cầu lặp không thu tiền hay mở cổng thêm.
-- Sau khi xe qua cổng, thiết bị/bảo vệ gọi `/api/gate/exit/confirm`: chuyển `EXITED`, ghi `time_out`, hoàn trả thẻ. Chưa có tích hợp ACK/cảm biến làn cổng tự động.
-- Có xe vật lý → đỏ; không có xe nhưng còn quyền giữ/lượt hoạt động → vàng; không có xe và không còn giữ chỗ → xanh. Vì vậy slot có thể vẫn vàng lúc xe đang di chuyển ra cổng; chỉ được bán lại sau khi lượt ra kết thúc.
-- Các chuyển trạng thái dùng một hàng khóa DB cho bãi mô hình và index unique cho thẻ/slot đang hoạt động. Phát LED/WebSocket sau commit. Chưa có outbox/ACK bảo đảm giao lệnh sau sự cố.
+- Quét QR đúng hạn (hoặc cấp thẻ vãng lai): chuyển thẻ `ACTIVE → ASSIGNED`, phiên ở `AUTHORIZED`, có `ENTRY_AUTHORIZATION_MINUTES` (15 phút) để quẹt vào.
+- **Quẹt lần 1 = vào (`IN`)**: phiên chuyển `PARKING`, thẻ `IN_USE`, ghi `time_in`, gửi `OPEN_GATE`.
+- **Quẹt lần 2 = ra (`OUT`)**: chốt phí làm tròn lên theo giờ (tối thiểu 1 giờ, `HOURLY_RATE` mặc định 10.000 VND), phiên chuyển `PAYMENT_PENDING`, gửi `FEE:<số tiền>` xuống LCD.
+- **Bảo vệ xác nhận thanh toán (`POST /api/gate/payment/confirm`)**: kết thúc phiên luôn trong cùng transaction (`EXITED`, ghi `paid_at` và `time_out`), trả thẻ về `ACTIVE` (trừ khi `BLOCKED`), giải phóng slot (`sync_slot`), ghi cả `PAYMENT_CONFIRMED` và `VEHICLE_EXITED`, rồi gửi `OPEN_GATE`.
+- **Khoảng ân hạn mở lại cổng**: nếu xe chưa kịp qua cổng sau khi trả tiền, quẹt lại trong vòng `EXIT_REOPEN_WINDOW_MINUTES` (3 phút), tối đa `EXIT_REOPEN_MAX` (3 lần), backend gửi `OPEN_GATE` và ghi `EXIT_REOPEN`, không tính thêm tiền. Quá giới hạn gửi `DENY`.
+- **Chế độ cấp thẻ qua WebSocket `/ws/staff`**: trang Check-in gửi `{"type":"ISSUE_MODE","enabled":true}`. Khi bật, quẹt thẻ `ACTIVE` rảnh hoặc thẻ lạ (tự đăng ký `ACTIVE`) sẽ nhận `SCAN_OK` và phát sự kiện `RFID_SCANNED` (`action="ISSUE_CANDIDATE"`) chỉ trên `/ws/staff`.
+- **Mọi thời gian API trả ra** đều là ISO 8601 UTC có hậu tố `Z` (ví dụ `2026-12-10T02:00:00Z`).
+- API chỉ đọc (`GET /api/slots`, `GET /api/bookings/{id}`, `GET /api/bookings/me`, `GET /api/config`) không mở transaction ghi hay khóa `parking_control`.
 
-`command_sent=true` chỉ nghĩa là MQTT client đã chấp nhận gửi lệnh; không xác nhận servo đã quay. Offline trả `false`. Nếu lệnh thất bại, bảo vệ kiểm tra thực tế rồi dùng override có chủ ý; gọi lại xác nhận thanh toán không phát lệnh mới.
+## Cầu nối USB Serial (`ENABLE_USB_SERIAL_BRIDGE`)
 
-## Thử một lượt xe trên Swagger
+- Mặc định **bật** (`ENABLE_USB_SERIAL_BRIDGE=true`, đặt `false` trong `.env` để tắt).
+- **Lưu ý quan trọng**:
+  - Cầu nối USB Serial chỉ dùng khi cắm **cổng USB của ESP32** và ESP32 **không** kết nối MQTT (ESP32 chuyển lệnh hai chiều với STM32 qua `serialDebugTask`).
+  - **Cổng USB của STM32** (ST-Link, USART2) chỉ có chiều đọc log; lệnh gửi xuống từ máy tính qua cổng này sẽ **không tới** bộ xử lý lệnh trên USART1.
+  - Khi gateway MQTT đang online (có bản tin trong 30 giây gần nhất), backend tự động **bỏ qua** `RFID:` và `SLOTS:` đọc từ USB và chống quẹt trùng cùng UID trong vòng 2 giây.
+  - Trên Windows (`termios` không khả dụng), backend sẽ ghi log cảnh báo và bỏ qua cầu nối USB; hãy dùng MQTT.
 
-1. `POST /api/gate/cards`, body `{"card_uid":"TEST_CARD_01"}` để đăng ký thẻ. Thẻ lạ không tự được chấp nhận.
-2. Chọn một trong hai cách cấp thẻ:
-   - Đặt trước: `POST /api/bookings`, body `{"phone_number":"0912345678"}` (hoặc thêm `"slot_id":1`). Lấy `qr_code_token`, gọi `POST /api/bookings/verify` với `{"qr_code_token":"TOKEN_VUA_NHAN","rfid_card_uid":"TEST_CARD_01"}`.
-   - Vãng lai: `POST /api/gate/walk-ins`, body `{"card_uid":"TEST_CARD_01","slot_id":1}`.
-3. Lưu `session_id`. Gọi `POST /api/gate/rfid-swipe`, body `{"gate":"IN","card_uid":"TEST_CARD_01"}`.
-4. Chạy `python scripts/hardware_simulator.py`, mô phỏng xe đỗ/rời đúng slot đã cấp. Simulator không tự cấp thẻ; nút quẹt thẻ chỉ dùng được sau bước 1–2.
-5. Gọi `/api/gate/rfid-swipe` với `{"gate":"OUT","card_uid":"TEST_CARD_01"}` để lấy phí.
-6. Gọi `POST /api/gate/payment/confirm`, body `{"session_id":1}`; thay 1 bằng ID thực tế.
-7. Sau khi xe đã qua cổng, gọi `POST /api/gate/exit/confirm`, body `{"session_id":1}`.
-8. Xem `/api/gate/sessions` và `/api/slots`. Thử lặp IN, OUT và payment để kiểm tra không tạo thêm phiên/lệnh.
+## Giao thức MQTT & Simulator
 
-API guard/admin và WebSocket chưa có phân quyền trong bước 1–2. Chỉ chạy thử trong môi trường phát triển; cần hoàn thiện bước phân quyền trước khi đưa lên cloud.
-
-## MQTT và WebSocket
-
-Topic giữ nguyên để tương thích firmware/simulator:
-
-| Topic | Chiều | Payload |
+| Topic | Chiều | Nội dung |
 |---|---|---|
-| `parking/slot/{id}/occupancy` | Thiết bị → server | `{"slot_id":1,"occupied":true,"distance_cm":15}` |
-| `parking/slot/{id}/led_cmd` | Server → thiết bị | `{"slot_id":1,"color":"YELLOW"}` |
-| `parking/gate/rfid_read` | Thiết bị → server | `{"gate":"IN","card_uid":"TEST_CARD_01"}` |
-| `parking/gate/barrier_cmd` | Server → thiết bị | `{"gate":"OUT","action":"OPEN","duration_seconds":5}` |
+| `parking/gate/up` | Mạch → server | `BOOT`, `SLOTS:s1,s2,s3` hoặc `SLOTS:s1,s2,s3;d1,d2,d3` (`999` = đo lỗi), `RFID:<UID>` |
+| `parking/gate/down` | Server → mạch | `OPEN_GATE`, `DENY`, `FEE:<n>`, `SCAN_OK`, `RESERVE:<hw_index>`, `CANCEL:<hw_index>`, `SYNC` |
+| `parking/gate/status` | Mạch → server | `online` / `offline` (retained + LWT) |
 
-`occupied` phải là boolean JSON; `slot_id` nếu có phải khớp topic. Gate chỉ IN/OUT. UID bỏ khoảng trắng hai đầu và chuyển chữ hoa.
+Các lệnh gửi xuống mạch được điều tiết qua hàng đợi ưu tiên cách nhau tối thiểu **150 ms**, trong đó `OPEN_GATE` được ưu tiên lên đầu hàng đợi.
 
-WebSocket `/ws/parking` phát `SLOT_UPDATED`, `BOOKING_VERIFIED` (thay sự kiện cũ mở cổng ngay khi QR), `BOOKING_EXPIRED`, `ENTRY_EXPIRED`, `GATE_EVENT`, `PAYMENT_REQUIRED`, `PAYMENT_CONFIRMED`, `VEHICLE_EXITED`. Phiên được cấp thẻ có `time_in=null`. Frontend dùng `status`, không suy luận thanh toán/ra bãi chỉ từ `time_out`.
+Chạy simulator theo giao thức text mới (không cần phần cứng):
+
+```bash
+python scripts/hardware_simulator.py --host localhost --port 1883 --with-distance
+# Mô phỏng firmware cũ chỉ giữ 1 lệnh chờ:
+python scripts/hardware_simulator.py --single-slot
+```
+
+## Các API mới bổ sung
+
+- `GET /api/config` (công khai): trả `hourly_rate`, `booking_expiration_minutes`, `entry_authorization_minutes`, `slot_count`, `exit_reopen_window_minutes`.
+- `GET /api/bookings` (chỉ admin): liệt kê & lọc đặt chỗ bằng SQL (`status`, `from`, `to`, `q`, `limit`, `offset`), không trả QR.
+- `PATCH /api/auth/me` (đã đăng nhập): cập nhật tên và SĐT cá nhân.
 
 ## Kiểm thử
 
 ```bash
 cd backend
-.venv/bin/python -m pytest -q
+pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -v
 ```
 
-Tests dùng DB tạm, không dùng database trong `.env`, mock lệnh MQTT và WebSocket. Bao gồm luồng hai loại khách, hạn QR/quyền vào, thanh toán và sự kiện lặp, cạnh tranh chỗ cuối, API/schema và migration dữ liệu cũ. Chạy cùng bộ nghiệp vụ với PostgreSQL riêng bằng biến `PARKING_TEST_POSTGRES_URL`; mỗi test tạo/xóa schema ngẫu nhiên. Tests migration tự tạo SQLite tạm.
+Chạy kiểm thử với PostgreSQL riêng:
 
 ```bash
-PARKING_TEST_POSTGRES_URL=postgresql+asyncpg://USER:PASS@localhost:PORT/TEST_DB .venv/bin/python -m pytest -q
+PARKING_TEST_POSTGRES_URL=postgresql+asyncpg://USER:PASS@localhost:PORT/TEST_DB .venv/bin/python -m pytest -v
 ```
-
-Kết quả kiểm tra ngày 19/10/2026: 18 ca đạt trên SQLite; 18 ca đạt khi nghiệp vụ chạy trên PostgreSQL 15 (tests migration vẫn dùng SQLite tạm). Migration PostgreSQL và lượt API đầy đủ qua startup/shutdown đều đạt trên DB mới riêng. `docker compose config --quiet` và `pip check` đạt. Các lệnh MQTT được mock trong kiểm thử, chưa kiểm chứng servo/cảm biến hoặc kết nối broker thực tế.

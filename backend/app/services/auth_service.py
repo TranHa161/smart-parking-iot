@@ -108,3 +108,26 @@ async def change_own_password(db: AsyncSession, user: User, old_password: str, n
         raise HTTPException(status_code=422, detail="Mật khẩu cần có ít nhất 6 ký tự.")
     user.password_hash = hash_password(new_password)
     await db.commit()
+
+
+async def update_own_profile(
+    db: AsyncSession,
+    user: User,
+    *,
+    name: str | None = None,
+    phone: str | None = None,
+) -> User:
+    """Cập nhật tên và/hoặc SĐT của người dùng đang đăng nhập (B3 / U14)."""
+    if name is not None:
+        clean_name = name.strip()
+        if not clean_name or len(clean_name) > 100:
+            raise HTTPException(status_code=422, detail="Họ và tên phải từ 1 đến 100 ký tự.")
+        user.name = clean_name
+    if phone is not None:
+        clean_phone = re.sub(r"[\s().-]", "", phone.strip())
+        if not PHONE_RE.match(clean_phone):
+            raise HTTPException(status_code=422, detail="Số điện thoại không hợp lệ (cần 9-15 chữ số).")
+        user.phone = clean_phone
+    await db.commit()
+    await db.refresh(user)
+    return user

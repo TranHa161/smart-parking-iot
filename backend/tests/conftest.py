@@ -30,14 +30,18 @@ async def db(tmp_path, monkeypatch):
         await conn.run_sync(Base.metadata.create_all)
     async with factory.begin() as session:
         session.add(ParkingControl(id=1, revision=0))
-        session.add_all([Slot(code='A1'), Slot(code='A2')])
+        session.add_all([Slot(code='A1', hw_index=1), Slot(code='A2', hw_index=2)])
         session.add_all([RfidCard(card_uid='CARD1'), RfidCard(card_uid='CARD2'),
                          RfidCard(card_uid='BLOCKED', status='BLOCKED')])
+    mqtt_service.reset_runtime_state()
+    ws_manager.issue_mode_clients.clear()
     monkeypatch.setattr(parking_state, 'AsyncSessionLocal', factory)
     monkeypatch.setattr(mqtt_service, 'publish_barrier_command', Mock(return_value=True))
     monkeypatch.setattr(mqtt_service, 'publish_led_command', Mock())
     monkeypatch.setattr(ws_manager, 'broadcast', AsyncMock())
     yield factory
+    mqtt_service.reset_runtime_state()
+    ws_manager.issue_mode_clients.clear()
     if pg_url:
         async with engine.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

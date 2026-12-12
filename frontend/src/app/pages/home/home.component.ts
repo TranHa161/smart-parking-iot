@@ -11,9 +11,7 @@ import {
 import { CommonModule } from '@angular/common';
 
 import {
-  Router,
-  RouterLink,
-  RouterLinkActive
+  Router
 } from '@angular/router';
 
 import { ButtonModule } from 'primeng/button';
@@ -33,6 +31,8 @@ import {
 
 import { AuthService } from '../../services/auth.service';
 
+import { ConfigService } from '../../services/config.service';
+
 import { SlotService } from '../../services/slot.service';
 
 import {
@@ -48,6 +48,8 @@ import {
   SlotUpdatedData
 } from '../../models/websocket.models';
 
+import { formatVnDate } from '../../shared/date.util';
+
 @Component({
   selector: 'app-home',
 
@@ -55,72 +57,11 @@ import {
 
   imports: [
     CommonModule,
-    RouterLink,
-    RouterLinkActive,
     ButtonModule
   ],
 
   template: `
     <div class="shell">
-
-      <!-- TOPBAR -->
-
-      <header class="topbar">
-
-        <a class="brand" routerLink="/home">
-
-          <span class="brand-mark">
-            <i class="pi pi-car"></i>
-          </span>
-
-          ParkSmart
-
-        </a>
-
-        <nav class="nav">
-
-          <a
-            routerLink="/home"
-            routerLinkActive="active"
-            [routerLinkActiveOptions]="{ exact: true }"
-          >
-            Trang chủ
-          </a>
-
-          <a
-            routerLink="/booking"
-            routerLinkActive="active"
-          >
-            Đặt slot
-          </a>
-
-          @if (isLoggedIn()) {
-
-            <button
-              pButton
-              type="button"
-              severity="secondary"
-              [outlined]="true"
-              (click)="logout()"
-            >
-              Đăng xuất
-            </button>
-
-          } @else {
-
-            <button
-              pButton
-              type="button"
-              (click)="goLogin()"
-            >
-              Đăng nhập
-            </button>
-
-          }
-
-        </nav>
-
-      </header>
 
       <main class="page">
 
@@ -149,6 +90,17 @@ import {
               nhanh chóng.
 
             </p>
+
+            @if (configService.config(); as cfg) {
+              <div class="pricing-pill" role="note">
+                <i class="pi pi-tag"></i>
+                <span>
+                  {{ configService.formatHourlyRate(cfg.hourly_rate) }}/giờ,
+                  làm tròn lên theo giờ,
+                  giữ chỗ {{ cfg.booking_expiration_minutes }} phút
+                </span>
+              </div>
+            }
 
             <div style="margin-top:26px">
 
@@ -280,7 +232,7 @@ import {
 
         @if (errorMessage()) {
 
-          <div class="parking-error">
+          <div class="parking-error" role="alert">
 
             <strong>
               Không thể đồng bộ dữ liệu bãi xe
@@ -624,6 +576,20 @@ import {
       gap: 16px;
     }
 
+    .pricing-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 16px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      color: #ecfdf5;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
     .parking-realtime {
       display: flex;
       align-items: center;
@@ -948,6 +914,8 @@ export class HomeComponent implements OnInit {
 
   private readonly auth = inject(AuthService);
 
+  readonly configService = inject(ConfigService);
+
   private readonly slotService = inject(SlotService);
 
   readonly websocketService = inject(WebsocketService);
@@ -1076,6 +1044,10 @@ export class HomeComponent implements OnInit {
 
     this.checkLoginStatus();
 
+    this.configService.loadConfig()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe();
+
     this.setupRefreshPipeline();
 
     this.setupRealtimeListeners();
@@ -1152,11 +1124,10 @@ export class HomeComponent implements OnInit {
     this.checkLoginStatus();
 
     if (!this.isLoggedIn()) {
-
-      this.goLogin();
-
+      const returnUrl =
+        slotId !== undefined ? `/booking?slotId=${slotId}` : '/booking';
+      this.router.navigate(['/login'], { queryParams: { returnUrl } });
       return;
-
     }
 
     if (!this.auth.hasRole('user')) {
@@ -1582,64 +1553,45 @@ export class HomeComponent implements OnInit {
   }
 
   formatDate(value?: string | null): string {
-
-    if (!value) return '—';
-
-    const normalized =
-
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
-
-        ? value
-
-        : value + 'Z';
-
-    const date = new Date(normalized);
-
-    if (Number.isNaN(date.getTime())) {
-
-      return '—';
-
-    }
-
-    return date.toLocaleString('vi-VN', {
-
-      timeZone: 'Asia/Ho_Chi_Minh'
-
-    });
-
+    return formatVnDate(value, true);
   }
 
   // ==========================
   // ERROR HANDLING
   // ==========================
 
-  private getErrorMessage(err: any): string {
+  private getErrorMessage(err: unknown): string {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
-    if (err?.status === 0) {
+    if (httpErr?.status === 0) {
 
       return 'Không thể kết nối Backend.';
 
     }
 
-    if (err?.name === 'TimeoutError') {
+    if (httpErr?.name === 'TimeoutError') {
 
       return 'Backend phản hồi quá thời gian chờ.';
 
     }
 
-    if (err?.status === 401) {
+    if (httpErr?.status === 401) {
 
       return 'Phiên đăng nhập không hợp lệ.';
 
     }
 
-    if (err?.status === 403) {
+    if (httpErr?.status === 403) {
 
       return 'Không có quyền truy cập dữ liệu.';
 
     }
 
-    const detail = err?.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
 

@@ -10,6 +10,8 @@ import {
 
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { ConfirmDialogModule } from 'primeng/confirmdialog';
+import { ConfirmationService } from 'primeng/api';
 
 import {
   finalize,
@@ -43,12 +45,18 @@ import {
 } from '../../../models/parking.models';
 
 import { environment } from '../../../../environments/environment';
+import {
+  formatVnDate,
+  parseApiDate,
+  toVnDateKey
+} from '../../../shared/date.util';
 
 
 @Component({
   selector: 'app-admin-parking-sessions',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, ConfirmDialogModule],
+  providers: [ConfirmationService],
 
   template: `
     <div class="sessions-page">
@@ -495,6 +503,8 @@ import { environment } from '../../../../environments/environment';
 
       </div>
 
+      <p-confirmdialog />
+
     </div>
   `,
 
@@ -862,6 +872,8 @@ export class ParkingSessionsComponent implements OnInit {
 
   readonly websocketService = inject(WebsocketService);
 
+  private readonly confirmationService = inject(ConfirmationService);
+
   private readonly connectionStatus$ =
     toObservable(this.websocketService.status);
 
@@ -985,10 +997,28 @@ export class ParkingSessionsComponent implements OnInit {
 
     this.setupRealtimeListeners();
 
+    this.setupFallbackRefresh();
+
     this.setupDurationTimer();
 
     this.loadData();
 
+  }
+
+  private setupFallbackRefresh(): void {
+    interval(30000)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        const wsStatus = this.websocketService.status();
+        if (
+          wsStatus !== 'CONNECTED' &&
+          wsStatus !== 'UNAUTHORIZED' &&
+          !this.loading() &&
+          !this.busy()
+        ) {
+          this.requestRefresh();
+        }
+      });
   }
 
   // ==========================
@@ -1390,36 +1420,9 @@ export class ParkingSessionsComponent implements OnInit {
 
     }
 
-    const date = this.parseDate(value);
+    const localDate = toVnDateKey(value);
 
-    if (!date) return false;
-
-    const parts = new Intl.DateTimeFormat('en-CA', {
-
-      timeZone: 'Asia/Ho_Chi_Minh',
-
-      year: 'numeric',
-
-      month: '2-digit',
-
-      day: '2-digit'
-
-    }).formatToParts(date);
-
-    const year = parts.find(
-      part => part.type === 'year'
-    )?.value;
-
-    const month = parts.find(
-      part => part.type === 'month'
-    )?.value;
-
-    const day = parts.find(
-      part => part.type === 'day'
-    )?.value;
-
-    const localDate =
-      year + '-' + month + '-' + day;
+    if (!localDate) return false;
 
     if (
       this.fromDate &&
@@ -1596,20 +1599,25 @@ export class ParkingSessionsComponent implements OnInit {
 
     }
 
-    const confirmed = window.confirm(
+    this.confirmationService.confirm({
+      header: `Xác nhận giả lập RFID ${gate}`,
+      message:
+        `Giả lập RFID ${gate} cho thẻ ${currentSession.card_uid}? ` +
+        'API có thể điều khiển barrier thật. Chỉ tiếp tục trong môi trường thử nghiệm an toàn.',
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Tiếp tục',
+      rejectLabel: 'Hủy',
+      accept: () => {
+        this.executeSimulateSwipe(currentSession, gate);
+      }
+    });
 
-      'Giả lập RFID ' + gate +
+  }
 
-      ' cho thẻ ' + currentSession.card_uid +
-
-      '? API có thể điều khiển barrier thật. ' +
-
-      'Chỉ tiếp tục trong môi trường thử nghiệm an toàn.'
-
-    );
-
-    if (!confirmed) return;
-
+  private executeSimulateSwipe(
+    currentSession: ParkingSession,
+    gate: GateDirection
+  ): void {
     this.busy.set(true);
 
     this.sessionsReady.set(false);
@@ -1744,20 +1752,21 @@ export class ParkingSessionsComponent implements OnInit {
 
     }
 
-    const confirmed = window.confirm(
+    this.confirmationService.confirm({
+      header: 'Xác nhận xe đã ra khỏi bãi',
+      message:
+        `Xác nhận xe thuộc phiên #${currentSession.id} đã thực sự qua cổng ra và hoàn trả thẻ RFID?`,
+      icon: 'pi pi-check-circle',
+      acceptLabel: 'Xác nhận xe ra',
+      rejectLabel: 'Hủy',
+      accept: () => {
+        this.executeConfirmExit(currentSession);
+      }
+    });
 
-      'Xác nhận xe thuộc phiên #' +
+  }
 
-      currentSession.id +
-
-      ' đã thực sự qua cổng ra ' +
-
-      'và hoàn trả thẻ RFID?'
-
-    );
-
-    if (!confirmed) return;
-
+  private executeConfirmExit(currentSession: ParkingSession): void {
     this.busy.set(true);
 
     this.sessionsReady.set(false);
@@ -1881,11 +1890,11 @@ export class ParkingSessionsComponent implements OnInit {
 
   getDuration(session: ParkingSession): string {
 
-    const start = this.parseDate(session.time_in);
+    const start = parseApiDate(session.time_in);
 
     if (!start) return '—';
 
-    const recordedEnd = this.parseDate(
+    const recordedEnd = parseApiDate(
 
       session.exit_requested_at ||
 
@@ -1947,41 +1956,8 @@ export class ParkingSessionsComponent implements OnInit {
 
   }
 
-  private parseDate(
-    value?: string | null
-  ): Date | null {
-
-    if (!value) return null;
-
-    const hasTimezone =
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
-
-    const date = new Date(
-
-      hasTimezone ? value : value + 'Z'
-
-    );
-
-    return Number.isNaN(date.getTime())
-
-      ? null
-
-      : date;
-
-  }
-
   formatDate(value?: string | null): string {
-
-    const date = this.parseDate(value);
-
-    if (!date) return '—';
-
-    return date.toLocaleString('vi-VN', {
-
-      timeZone: 'Asia/Ho_Chi_Minh'
-
-    });
-
+    return formatVnDate(value, true);
   }
 
   formatCurrency(value: number): string {
@@ -2016,35 +1992,40 @@ export class ParkingSessionsComponent implements OnInit {
   // ==========================
 
   private getErrorMessage(
-    err: any,
+    err: unknown,
     fallback: string
   ): string {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
-    if (err?.status === 0) {
+    if (httpErr?.status === 0) {
 
       return 'Không thể kết nối Backend.';
 
     }
 
-    if (err?.status === 401) {
+    if (httpErr?.status === 401) {
 
       return 'Phiên đăng nhập không hợp lệ.';
 
     }
 
-    if (err?.status === 403) {
+    if (httpErr?.status === 403) {
 
       return 'Bạn không có quyền thực hiện thao tác.';
 
     }
 
-    if (err?.name === 'TimeoutError') {
+    if (httpErr?.name === 'TimeoutError') {
 
       return 'Backend phản hồi quá thời gian chờ.';
 
     }
 
-    const detail = err?.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
 
@@ -2054,11 +2035,9 @@ export class ParkingSessionsComponent implements OnInit {
 
     if (Array.isArray(detail)) {
 
-      return detail.map(
-
-        item => item.msg || 'Dữ liệu không hợp lệ'
-
-      ).join('; ');
+      return detail
+        .map((item: { msg?: string }) => item.msg || 'Dữ liệu không hợp lệ')
+        .join('; ');
 
     }
 

@@ -1,36 +1,45 @@
-
-import { Component } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
+import { Subject, debounceTime, finalize, timeout } from 'rxjs';
+import { ConfirmDialogModule } from 'primeng/confirmdialog';
+import { ConfirmationService } from 'primeng/api';
 
-type BookingStatus =
-  | 'Đã đặt'
-  | 'Chờ check-in'
-  | 'Đã hủy'
-  | 'Đã check-in';
-
-interface AdminBooking {
-  code: string;
-  customer: string;
-  slot: string;
-  arrival: string;
-  arrivalDate: string;
-  status: BookingStatus;
-}
+import { BookingService } from '../../../services/booking.service';
+import {
+  AdminBookingItem,
+  BookingStatus
+} from '../../../models/parking.models';
+import { formatVnDate } from '../../../shared/date.util';
 
 @Component({
   selector: 'app-admin-bookings',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, ConfirmDialogModule],
+  providers: [ConfirmationService],
   template: `
     <div class="bookings-page">
-      <h1>Quản lý đặt chỗ</h1>
+      <div class="page-header">
+        <h1>Quản lý đặt chỗ</h1>
+        <button
+          type="button"
+          class="filter-button"
+          [disabled]="loading()"
+          (click)="loadBookings()"
+        >
+          <i class="pi pi-refresh" [class.pi-spin]="loading()"></i>
+          Làm mới
+        </button>
+      </div>
 
       <div class="toolbar">
         <input
           class="search-input"
           type="text"
-          placeholder="Tìm mã đặt chỗ, khách hàng, slot..."
+          aria-label="Tìm kiếm đặt chỗ"
+          placeholder="Tìm SĐT, biển số, mã slot, tên khách..."
           [(ngModel)]="searchText"
+          (ngModelChange)="onSearchChange()"
         />
 
         <div class="date-filter">
@@ -47,12 +56,20 @@ interface AdminBooking {
             <div class="date-popover">
               <label>
                 Từ ngày
-                <input type="date" [(ngModel)]="fromDate" />
+                <input
+                  type="date"
+                  [(ngModel)]="fromDate"
+                  (ngModelChange)="onFilterChange()"
+                />
               </label>
 
               <label>
                 Đến ngày
-                <input type="date" [(ngModel)]="toDate" />
+                <input
+                  type="date"
+                  [(ngModel)]="toDate"
+                  (ngModelChange)="onFilterChange()"
+                />
               </label>
 
               <button type="button" (click)="clearDates()">
@@ -64,15 +81,42 @@ interface AdminBooking {
 
         <select
           class="status-filter"
+          aria-label="Lọc theo trạng thái đặt chỗ"
           [(ngModel)]="selectedStatus"
+          (ngModelChange)="onFilterChange()"
         >
           <option value="">Tất cả trạng thái</option>
-          <option value="Đã đặt">Đã đặt</option>
-          <option value="Chờ check-in">Chờ check-in</option>
-          <option value="Đã hủy">Đã hủy</option>
-          <option value="Đã check-in">Đã check-in</option>
+          <option value="PENDING">Đang giữ chỗ (PENDING)</option>
+          <option value="VERIFIED">Đã cấp thẻ (VERIFIED)</option>
+          <option value="CHECKED_IN">Đã vào bãi (CHECKED_IN)</option>
+          <option value="EXPIRED">Hết hạn (EXPIRED)</option>
+          <option value="CANCELLED">Đã hủy (CANCELLED)</option>
         </select>
       </div>
+
+      @if (fromDate && toDate && fromDate > toDate) {
+        <p class="feedback error" role="alert">
+          Từ ngày không được lớn hơn đến ngày.
+        </p>
+      }
+
+      @if (unavailableMessage()) {
+        <div class="feedback info" role="status">
+          {{ unavailableMessage() }}
+        </div>
+      }
+
+      @if (errorMessage()) {
+        <p class="feedback error" role="alert">
+          {{ errorMessage() }}
+        </p>
+      }
+
+      @if (successMessage()) {
+        <p class="feedback success" role="status">
+          {{ successMessage() }}
+        </p>
+      }
 
       <h2>Danh sách đặt chỗ</h2>
 
@@ -80,46 +124,71 @@ interface AdminBooking {
         <table>
           <thead>
             <tr>
-              <th>Mã đặt chỗ</th>
-              <th>Khách hàng</th>
-              <th>Thời gian đến</th>
+              <th>Mã</th>
+              <th>Khách hàng / SĐT</th>
+              <th>Slot</th>
+              <th>Biển số</th>
+              <th>Tạo lúc</th>
+              <th>Hết hạn</th>
               <th>Trạng thái</th>
               <th>Thao tác</th>
             </tr>
           </thead>
 
           <tbody>
-            @for (booking of paginatedBookings; track booking.code) {
+            @for (booking of bookings(); track booking.id) {
               <tr>
-                <td>{{ booking.code }}</td>
-                <td>{{ booking.customer }}</td>
-                <td>{{ booking.arrival }}</td>
+                <td><strong>#{{ booking.id }}</strong></td>
+                <td>
+                  <div class="customer-cell">
+                    <strong>{{ booking.user_name || 'Khách hàng' }}</strong>
+                    <small>{{ booking.phone_number }}</small>
+                  </div>
+                </td>
+                <td>{{ booking.slot_code || ('Slot #' + booking.slot_id) }}</td>
+                <td>{{ booking.license_plate || '—' }}</td>
+                <td>{{ formatDate(booking.created_at) }}</td>
+                <td>{{ formatDate(booking.expires_at) }}</td>
                 <td>
                   <span
                     class="status"
-                    [class.booked]="booking.status === 'Đã đặt'"
-                    [class.waiting]="booking.status === 'Chờ check-in'"
-                    [class.cancelled]="booking.status === 'Đã hủy'"
-                    [class.checked]="booking.status === 'Đã check-in'"
+                    [attr.data-status]="booking.status"
                   >
-                    {{ booking.status }}
+                    {{ getStatusLabel(booking.status) }}
                   </span>
                 </td>
                 <td>
-                  <button
-                    type="button"
-                    class="more-button"
-                    title="Xem thông tin đặt chỗ"
-                    (click)="viewBooking(booking)"
-                  >
-                    ···
-                  </button>
+                  <div class="row-actions">
+                    <button
+                      type="button"
+                      class="action-link"
+                      aria-label="Xem chi tiết đặt chỗ"
+                      (click)="viewBooking(booking)"
+                    >
+                      Chi tiết
+                    </button>
+
+                    @if (booking.status === 'PENDING') {
+                      <button
+                        type="button"
+                        class="action-link danger"
+                        [disabled]="cancellingId() === booking.id"
+                        (click)="confirmCancelBooking(booking)"
+                      >
+                        {{ cancellingId() === booking.id ? 'Đang hủy...' : 'Hủy' }}
+                      </button>
+                    }
+                  </div>
                 </td>
               </tr>
             } @empty {
               <tr>
-                <td colspan="5" class="empty-message">
-                  Không tìm thấy đặt chỗ phù hợp.
+                <td colspan="8" class="empty-message">
+                  {{
+                    loading()
+                      ? 'Đang tải danh sách đặt chỗ...'
+                      : 'Không tìm thấy đặt chỗ phù hợp.'
+                  }}
                 </td>
               </tr>
             }
@@ -129,22 +198,24 @@ interface AdminBooking {
 
       <div class="pagination">
         <span class="total">
-          {{ filteredBookings.length }} đặt chỗ
+          Tổng {{ total() }} đặt chỗ · Trang {{ currentPage }} / {{ totalPages }}
         </span>
 
         <div class="page-controls">
           <button
             type="button"
+            aria-label="Trang trước"
             (click)="changePage(currentPage - 1)"
-            [disabled]="currentPage === 1"
+            [disabled]="currentPage === 1 || loading()"
           >
             ‹
           </button>
 
-          @for (page of pages; track page) {
+          @for (page of visiblePages; track page) {
             <button
               type="button"
               [class.current]="currentPage === page"
+              [disabled]="loading()"
               (click)="changePage(page)"
             >
               {{ page }}
@@ -153,55 +224,89 @@ interface AdminBooking {
 
           <button
             type="button"
+            aria-label="Trang sau"
             (click)="changePage(currentPage + 1)"
-            [disabled]="currentPage === totalPages"
+            [disabled]="currentPage === totalPages || loading()"
           >
             ›
           </button>
         </div>
       </div>
 
-      @if (selectedBooking) {
-        <div class="modal-overlay" (click)="selectedBooking = null">
-          <div class="detail-modal" (click)="$event.stopPropagation()">
+      @if (selectedBooking(); as booking) {
+        <div class="modal-overlay" (click)="selectedBooking.set(null)">
+          <div
+            class="detail-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Thông tin đặt chỗ"
+            (click)="$event.stopPropagation()"
+          >
             <div class="modal-header">
-              <h2>Thông tin đặt chỗ</h2>
+              <h2>Chi tiết đặt chỗ #{{ booking.id }}</h2>
               <button
                 type="button"
                 class="close-button"
-                (click)="selectedBooking = null"
+                aria-label="Đóng hộp thoại"
+                (click)="selectedBooking.set(null)"
               >
                 ×
               </button>
             </div>
 
             <div class="detail-row">
-              <span>Mã đặt chỗ</span>
-              <strong>{{ selectedBooking.code }}</strong>
+              <span>Khách hàng</span>
+              <strong>{{ booking.user_name || 'Khách hàng' }}</strong>
             </div>
 
             <div class="detail-row">
-              <span>Khách hàng</span>
-              <strong>{{ selectedBooking.customer }}</strong>
+              <span>Số điện thoại</span>
+              <strong>{{ booking.phone_number }}</strong>
             </div>
 
             <div class="detail-row">
               <span>Slot</span>
-              <strong>{{ selectedBooking.slot }}</strong>
+              <strong>{{ booking.slot_code || ('Slot #' + booking.slot_id) }}</strong>
             </div>
 
             <div class="detail-row">
-              <span>Thời gian đến</span>
-              <strong>{{ selectedBooking.arrival }}</strong>
+              <span>Biển số xe</span>
+              <strong>{{ booking.license_plate || '—' }}</strong>
             </div>
 
             <div class="detail-row">
-              <span>Trạng thái</span>
-              <strong>{{ selectedBooking.status }}</strong>
+              <span>Thời gian đặt</span>
+              <strong>{{ formatDate(booking.created_at) }}</strong>
             </div>
+
+            <div class="detail-row">
+              <span>Hạn giữ chỗ</span>
+              <strong>{{ formatDate(booking.expires_at) }}</strong>
+            </div>
+
+            <div class="detail-row">
+              <span>Trạng thái đặt chỗ</span>
+              <strong>{{ getStatusLabel(booking.status) }}</strong>
+            </div>
+
+            @if (booking.session_status) {
+              <div class="detail-row">
+                <span>Trạng thái phiên gửi</span>
+                <strong>{{ booking.session_status }}</strong>
+              </div>
+            }
+
+            @if (booking.total_fee != null) {
+              <div class="detail-row">
+                <span>Phí gửi xe</span>
+                <strong>{{ formatCurrency(booking.total_fee) }}</strong>
+              </div>
+            }
           </div>
         </div>
       }
+
+      <p-confirmdialog />
     </div>
   `,
   styles: [`
@@ -215,8 +320,16 @@ interface AdminBooking {
       color: #263445;
     }
 
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
     h1 {
-      margin: 0 0 22px;
+      margin: 0;
       font-size: 23px;
       font-weight: 700;
     }
@@ -243,6 +356,7 @@ interface AdminBooking {
       border-radius: 6px;
       outline: none;
       font-size: 12px;
+      background: #fff;
     }
 
     .search-input:focus {
@@ -274,7 +388,7 @@ interface AdminBooking {
     }
 
     .status-filter {
-      min-width: 145px;
+      min-width: 185px;
       cursor: pointer;
     }
 
@@ -306,6 +420,7 @@ interface AdminBooking {
       padding: 5px;
       border: 1px solid #d8dde2;
       border-radius: 5px;
+      box-sizing: border-box;
     }
 
     .date-popover button {
@@ -318,6 +433,29 @@ interface AdminBooking {
       cursor: pointer;
     }
 
+    .feedback {
+      padding: 12px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      margin: 0 0 16px;
+    }
+
+    .feedback.error {
+      background: #fee2e2;
+      color: #b91c1c;
+    }
+
+    .feedback.success {
+      background: #dcfce7;
+      color: #15803d;
+    }
+
+    .feedback.info {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+
     .table-wrapper {
       width: 100%;
       overflow-x: auto;
@@ -325,7 +463,7 @@ interface AdminBooking {
 
     table {
       width: 100%;
-      min-width: 650px;
+      min-width: 780px;
       border-collapse: collapse;
       background: white;
       font-size: 12px;
@@ -344,36 +482,74 @@ interface AdminBooking {
       padding: 14px 10px;
       border-bottom: 1px solid #e9ecef;
       color: #424b55;
-    }
-
-    .status {
-      font-size: 12px;
       white-space: nowrap;
     }
 
-    .status.booked {
-      color: #28734f;
+    .customer-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
     }
 
-    .status.waiting {
-      color: #b7791f;
+    .customer-cell small {
+      color: #64748b;
+      font-size: 11px;
     }
 
-    .status.cancelled {
-      color: #b34b4b;
+    .status {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #f1f5f9;
+      color: #475569;
     }
 
-    .status.checked {
-      color: #3472a5;
+    .status[data-status="PENDING"] {
+      background: #fef3c7;
+      color: #92400e;
     }
 
-    .more-button {
-      padding: 0 8px;
+    .status[data-status="VERIFIED"] {
+      background: #dbeafe;
+      color: #1d4ed8;
+    }
+
+    .status[data-status="CHECKED_IN"] {
+      background: #dcfce7;
+      color: #15803d;
+    }
+
+    .status[data-status="CANCELLED"],
+    .status[data-status="EXPIRED"] {
+      background: #fee2e2;
+      color: #b91c1c;
+    }
+
+    .row-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .action-link {
       border: none;
       background: transparent;
-      color: #596572;
-      font-size: 16px;
+      color: #2563eb;
+      font-size: 12px;
+      font-weight: 600;
       cursor: pointer;
+      padding: 0;
+    }
+
+    .action-link.danger {
+      color: #b42318;
+    }
+
+    .action-link:disabled {
+      opacity: .5;
+      cursor: not-allowed;
     }
 
     .empty-message {
@@ -387,8 +563,10 @@ interface AdminBooking {
       justify-content: space-between;
       align-items: center;
       margin-top: 16px;
-      color: #89929b;
+      color: #64748b;
       font-size: 12px;
+      flex-wrap: wrap;
+      gap: 10px;
     }
 
     .page-controls {
@@ -398,8 +576,9 @@ interface AdminBooking {
     }
 
     .page-controls button {
-      width: 29px;
+      min-width: 29px;
       height: 29px;
+      padding: 0 6px;
       border: none;
       border-radius: 5px;
       background: transparent;
@@ -428,7 +607,7 @@ interface AdminBooking {
     }
 
     .detail-modal {
-      width: min(420px, 100%);
+      width: min(440px, 100%);
       padding: 22px;
       border-radius: 9px;
       background: white;
@@ -481,10 +660,7 @@ interface AdminBooking {
         flex-direction: column;
       }
 
-      .status-filter {
-        width: 100%;
-      }
-
+      .status-filter,
       .date-filter,
       .filter-button {
         width: 100%;
@@ -497,123 +673,125 @@ interface AdminBooking {
     }
   `]
 })
-export class BookingsComponent {
+export class BookingsComponent implements OnInit {
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly bookingService = inject(BookingService);
+  private readonly confirmationService = inject(ConfirmationService);
+
+  private readonly searchSubject = new Subject<void>();
+
+  readonly bookings = signal<AdminBookingItem[]>([]);
+  readonly total = signal(0);
+  readonly loading = signal(false);
+  readonly cancellingId = signal<number | null>(null);
+  readonly errorMessage = signal('');
+  readonly successMessage = signal('');
+  readonly unavailableMessage = signal('');
+  readonly selectedBooking = signal<AdminBookingItem | null>(null);
+
   searchText = '';
-  selectedStatus = '';
+  selectedStatus: BookingStatus | '' = '';
   fromDate = '';
   toDate = '';
   showDateFilter = false;
   currentPage = 1;
-  pageSize = 5;
+  readonly pageSize = 10;
 
-  selectedBooking: AdminBooking | null = null;
+  ngOnInit(): void {
+    this.searchSubject
+      .pipe(debounceTime(300), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.currentPage = 1;
+        this.loadBookings();
+      });
 
-  bookings: AdminBooking[] = [
-    {
-      code: 'BK001',
-      customer: 'Nguyễn Văn A',
-      slot: 'A12',
-      arrival: '24/04 10:30',
-      arrivalDate: '2025-04-24',
-      status: 'Đã đặt'
-    },
-    {
-      code: 'BK002',
-      customer: 'Trần Thị B',
-      slot: 'B03',
-      arrival: '24/04 11:00',
-      arrivalDate: '2025-04-24',
-      status: 'Chờ check-in'
-    },
-    {
-      code: 'BK003',
-      customer: 'Lê Văn C',
-      slot: 'C07',
-      arrival: '24/04 11:30',
-      arrivalDate: '2025-04-24',
-      status: 'Đã hủy'
-    },
-    {
-      code: 'BK004',
-      customer: 'Phạm Thị D',
-      slot: 'A18',
-      arrival: '24/04 12:00',
-      arrivalDate: '2025-04-24',
-      status: 'Đã đặt'
-    },
-    {
-      code: 'BK005',
-      customer: 'Hoàng Văn E',
-      slot: 'B05',
-      arrival: '24/04 13:00',
-      arrivalDate: '2025-04-24',
-      status: 'Đã check-in'
+    this.loadBookings();
+  }
+
+  onSearchChange(): void {
+    this.searchSubject.next();
+  }
+
+  onFilterChange(): void {
+    this.currentPage = 1;
+    this.loadBookings();
+  }
+
+  loadBookings(): void {
+    if (this.fromDate && this.toDate && this.fromDate > this.toDate) {
+      this.bookings.set([]);
+      this.total.set(0);
+      return;
     }
-  ];
 
-  get filteredBookings(): AdminBooking[] {
-    const keyword = this.searchText.trim().toLowerCase();
+    this.loading.set(true);
+    this.errorMessage.set('');
+    this.unavailableMessage.set('');
 
-    return this.bookings.filter(booking => {
-      const matchesKeyword =
-        !keyword ||
-        booking.code.toLowerCase().includes(keyword) ||
-        booking.customer.toLowerCase().includes(keyword) ||
-        booking.slot.toLowerCase().includes(keyword);
-
-      const matchesStatus =
-        !this.selectedStatus ||
-        booking.status === this.selectedStatus;
-
-      const matchesFromDate =
-        !this.fromDate || booking.arrivalDate >= this.fromDate;
-
-      const matchesToDate =
-        !this.toDate || booking.arrivalDate <= this.toDate;
-
-      return (
-        matchesKeyword &&
-        matchesStatus &&
-        matchesFromDate &&
-        matchesToDate
-      );
-    });
+    this.bookingService
+      .getAdminBookings({
+        status: this.selectedStatus || undefined,
+        from: this.fromDate || undefined,
+        to: this.toDate || undefined,
+        q: this.searchText.trim() || undefined,
+        limit: this.pageSize,
+        offset: (this.currentPage - 1) * this.pageSize
+      })
+      .pipe(
+        timeout(15000),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.loading.set(false))
+      )
+      .subscribe({
+        next: response => {
+          this.bookings.set(response.items ?? []);
+          this.total.set(response.total ?? 0);
+        },
+        error: (err: unknown) => {
+          const httpErr = err as { status?: number; error?: { detail?: unknown } };
+          if (httpErr?.status === 404) {
+            this.bookings.set([]);
+            this.total.set(0);
+            this.unavailableMessage.set('Chức năng đang được cập nhật.');
+            return;
+          }
+          this.errorMessage.set(
+            this.getErrorMessage(err, 'Không tải được danh sách đặt chỗ.')
+          );
+        }
+      });
   }
 
   get totalPages(): number {
-    return Math.max(1, Math.ceil(this.filteredBookings.length / this.pageSize));
+    return Math.max(1, Math.ceil(this.total() / this.pageSize));
   }
 
-  get pages(): number[] {
-    return Array.from(
-      { length: this.totalPages },
-      (_, index) => index + 1
-    );
-  }
-
-  get paginatedBookings(): AdminBooking[] {
-    const start = (this.currentPage - 1) * this.pageSize;
-
-    return this.filteredBookings.slice(
-      start,
-      start + this.pageSize
-    );
+  get visiblePages(): number[] {
+    const total = this.totalPages;
+    const start = Math.max(1, this.currentPage - 2);
+    const end = Math.min(total, start + 4);
+    const pages: number[] = [];
+    for (let i = start; i <= end; i++) {
+      pages.push(i);
+    }
+    return pages;
   }
 
   get dateFilterLabel(): string {
     if (this.fromDate && this.toDate) {
       return `${this.fromDate} – ${this.toDate}`;
     }
-
     if (this.fromDate) return `Từ ${this.fromDate}`;
     if (this.toDate) return `Đến ${this.toDate}`;
-
     return 'Từ ngày – Đến ngày';
   }
 
   changePage(page: number): void {
-    if (page < 1 || page > this.totalPages) return;
+    if (page < 1 || page > this.totalPages || page === this.currentPage) {
+      return;
+    }
     this.currentPage = page;
+    this.loadBookings();
   }
 
   clearDates(): void {
@@ -621,9 +799,99 @@ export class BookingsComponent {
     this.toDate = '';
     this.showDateFilter = false;
     this.currentPage = 1;
+    this.loadBookings();
   }
 
-  viewBooking(booking: AdminBooking): void {
-    this.selectedBooking = booking;
+  viewBooking(booking: AdminBookingItem): void {
+    this.selectedBooking.set(booking);
+  }
+
+  confirmCancelBooking(booking: AdminBookingItem): void {
+    if (booking.status !== 'PENDING' || this.cancellingId() !== null) {
+      return;
+    }
+
+    this.confirmationService.confirm({
+      header: 'Xác nhận hủy đặt chỗ',
+      message: `Bạn có chắc chắn muốn hủy vé đặt chỗ #${booking.id} (${booking.phone_number})? Slot đang giữ sẽ được giải phóng ngay.`,
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Hủy đặt chỗ',
+      rejectLabel: 'Đóng',
+      accept: () => {
+        this.executeCancelBooking(booking);
+      }
+    });
+  }
+
+  private executeCancelBooking(booking: AdminBookingItem): void {
+    this.cancellingId.set(booking.id);
+    this.errorMessage.set('');
+    this.successMessage.set('');
+
+    this.bookingService
+      .cancelBooking(booking.id)
+      .pipe(
+        timeout(15000),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.cancellingId.set(null))
+      )
+      .subscribe({
+        next: () => {
+          this.successMessage.set(`Đã hủy đặt chỗ #${booking.id}.`);
+          this.loadBookings();
+        },
+        error: (err: unknown) => {
+          this.errorMessage.set(
+            this.getErrorMessage(err, `Không thể hủy đặt chỗ #${booking.id}.`)
+          );
+        }
+      });
+  }
+
+  getStatusLabel(status: BookingStatus): string {
+    const map: Record<BookingStatus, string> = {
+      PENDING: 'Đang giữ chỗ',
+      VERIFIED: 'Đã cấp thẻ',
+      CHECKED_IN: 'Đã vào bãi',
+      EXPIRED: 'Hết hạn',
+      CANCELLED: 'Đã hủy'
+    };
+    return map[status] ?? status;
+  }
+
+  formatDate(value?: string | null): string {
+    return formatVnDate(value);
+  }
+
+  formatCurrency(value: number): string {
+    return new Intl.NumberFormat('vi-VN', {
+      style: 'currency',
+      currency: 'VND'
+    }).format(value);
+  }
+
+  private getErrorMessage(err: unknown, fallback: string): string {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
+    if (httpErr?.status === 0) {
+      return 'Không thể kết nối Backend.';
+    }
+    if (httpErr?.status === 401) {
+      return 'Phiên đăng nhập đã hết hạn.';
+    }
+    if (httpErr?.status === 403) {
+      return 'Bạn không có quyền xem danh sách đặt chỗ.';
+    }
+    if (httpErr?.name === 'TimeoutError') {
+      return 'Backend phản hồi quá thời gian chờ.';
+    }
+    const detail = httpErr?.error?.detail;
+    if (typeof detail === 'string') {
+      return detail;
+    }
+    return fallback;
   }
 }

@@ -12,6 +12,18 @@
   --canvas: #f5f8fa;
   --danger: #b42318;
   --shadow: 0 18px 55px rgba(22, 54, 68, .08);
+
+  /* Consolidated status palette */
+  --status-available: #15803d;
+  --status-available-bg: #dcfce7;
+  --status-reserved: #b45309;
+  --status-reserved-bg: #fef3c7;
+  --status-occupied: #b91c1c;
+  --status-occupied-bg: #fee2e2;
+  --status-info: #1d4ed8;
+  --status-info-bg: #dbeafe;
+  --status-neutral: #475569;
+  --status-neutral-bg: #f1f5f9;
 }
 * { box-sizing: border-box; }
 html, body { min-height: 100%; margin: 0; }
@@ -43,21 +55,21 @@ button, .p-button { border-radius: 12px !important; }
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 16px 32px;
 }
 
 .nav {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 20px;
-  min-width: 300px;
-  justify-content: space-around;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 6px 0;
 }
 
 .nav button {
   width: auto !important;
-  min-width: 110px;
   white-space: nowrap;
   flex-shrink: 0;
   padding: 10px 16px;

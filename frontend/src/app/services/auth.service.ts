@@ -1,7 +1,7 @@
 
-import { Injectable } from '@angular/core';
+import { Injectable, signal } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable, tap } from 'rxjs';
+import { Observable, of, tap } from 'rxjs';
 
 import { environment } from '../../environments/environment';
 import { UserRole } from '../models/parking.models';
@@ -22,6 +22,11 @@ export interface AuthResponse {
   user: User;
 }
 
+export interface UserProfileUpdateRequest {
+  name?: string;
+  phone?: string;
+}
+
 export interface CreateGuardRequest {
   name: string;
   email: string;
@@ -37,8 +42,32 @@ export class AuthService {
 
   private readonly tokenKey = 'smart-parking-token';
   private readonly userKey = 'smart-parking-current-user';
+  private readonly meCacheTtlMs = 60_000;
+
+  private meCacheUser: User | null = null;
+  private meCacheToken: string | null = null;
+  private meCacheTimestamp = 0;
+
+  readonly connectionError = signal<string | null>(null);
 
   constructor(private http: HttpClient) {}
+
+  private saveSession(response: AuthResponse): void {
+    localStorage.setItem(this.tokenKey, response.access_token);
+    localStorage.setItem(this.userKey, JSON.stringify(response.user));
+    this.meCacheUser = response.user;
+    this.meCacheToken = response.access_token;
+    this.meCacheTimestamp = Date.now();
+    this.connectionError.set(null);
+  }
+
+  private updateCachedUser(user: User): void {
+    localStorage.setItem(this.userKey, JSON.stringify(user));
+    this.meCacheUser = user;
+    this.meCacheToken = this.getToken();
+    this.meCacheTimestamp = Date.now();
+    this.connectionError.set(null);
+  }
 
   // ==========================
   // AUTHENTICATION
@@ -54,6 +83,12 @@ export class AuthService {
     return this.http.post<AuthResponse>(
       `${this.apiUrl}/register`,
       { name, email, phone, password }
+    ).pipe(
+      tap(response => {
+        if (response?.access_token && response?.user) {
+          this.saveSession(response);
+        }
+      })
     );
   }
 
@@ -67,15 +102,7 @@ export class AuthService {
       { email, password }
     ).pipe(
       tap(response => {
-        localStorage.setItem(
-          this.tokenKey,
-          response.access_token
-        );
-
-        localStorage.setItem(
-          this.userKey,
-          JSON.stringify(response.user)
-        );
+        this.saveSession(response);
       })
     );
   }
@@ -85,10 +112,36 @@ export class AuthService {
       `${this.apiUrl}/me`
     ).pipe(
       tap(user => {
-        localStorage.setItem(
-          this.userKey,
-          JSON.stringify(user)
-        );
+        this.updateCachedUser(user);
+      })
+    );
+  }
+
+  verifySession(force = false): Observable<User> {
+    const token = this.getToken();
+    const isFresh =
+      !force &&
+      !!token &&
+      this.meCacheToken === token &&
+      this.meCacheUser !== null &&
+      Date.now() - this.meCacheTimestamp < this.meCacheTtlMs;
+
+    if (isFresh && this.meCacheUser) {
+      return of(this.meCacheUser);
+    }
+
+    return this.getMe();
+  }
+
+  updateProfile(
+    payload: UserProfileUpdateRequest
+  ): Observable<User> {
+    return this.http.patch<User>(
+      `${this.apiUrl}/me`,
+      payload
+    ).pipe(
+      tap(user => {
+        this.updateCachedUser(user);
       })
     );
   }
@@ -214,5 +267,9 @@ export class AuthService {
   logout(): void {
     localStorage.removeItem(this.tokenKey);
     localStorage.removeItem(this.userKey);
+    this.meCacheUser = null;
+    this.meCacheToken = null;
+    this.meCacheTimestamp = 0;
+    this.connectionError.set(null);
   }
 }

@@ -45,8 +45,11 @@ import {
 } from '../../../models/report.models';
 
 import {
+  SlotDistanceData,
   SlotUpdatedData
 } from '../../../models/websocket.models';
+
+import { formatVnDate } from '../../../shared/date.util';
 
 interface ConnectionStatus {
   name: string;
@@ -244,7 +247,12 @@ interface ConnectionStatus {
                     </td>
 
                     <td>
-                      {{ formatDistance(slot.distance_cm) }}
+                      @if (slot.distance_measured === false) {
+                        <span>—</span>
+                        <small class="distance-note">chưa có số đo</small>
+                      } @else {
+                        {{ formatDistance(slot.distance_cm) }}
+                      }
                     </td>
 
                     <td>
@@ -801,6 +809,14 @@ interface ConnectionStatus {
       overflow-wrap: anywhere;
     }
 
+    .distance-note {
+      display: inline-block;
+      margin-left: 6px;
+      color: #64748b;
+      font-size: 11px;
+      font-style: italic;
+    }
+
     @media (max-width: 1100px) {
       .monitor-grid {
         grid-template-columns: 1fr;
@@ -1229,6 +1245,15 @@ export class IotComponent implements OnInit {
 
       });
 
+    this.websocketService
+      .on('SLOT_DISTANCE')
+      .pipe(
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(data => {
+        this.updateSlotDistanceRealtime(data);
+      });
+
     // Các sự kiện cần đồng bộ HTTP
 
     const refreshEvents = new Set<string>([
@@ -1367,12 +1392,40 @@ export class IotComponent implements OnInit {
 
           status: data.status,
 
-          distance_cm: data.distance_cm
+          distance_cm: data.distance_cm,
+
+          ...(typeof data.distance_measured === 'boolean'
+            ? { distance_measured: data.distance_measured }
+            : {})
 
         };
 
       })
 
+    );
+  }
+
+  private updateSlotDistanceRealtime(data: SlotDistanceData): void {
+    if (!data || typeof data.id !== 'number') {
+      return;
+    }
+
+    this.lastRealtimeUpdate.set(new Date().toISOString());
+
+    this.slots.update(currentSlots =>
+      currentSlots.map(slot => {
+        if (slot.id !== data.id) {
+          return slot;
+        }
+        return {
+          ...slot,
+          distance_cm:
+            typeof data.distance_cm === 'number' && Number.isFinite(data.distance_cm)
+              ? data.distance_cm
+              : slot.distance_cm,
+          distance_measured: data.distance_measured
+        };
+      })
     );
   }
 
@@ -1443,6 +1496,8 @@ export class IotComponent implements OnInit {
 
       VEHICLE_EXITED: 'Xe đã ra bãi',
 
+      EXIT_REOPEN: 'Mở lại cổng ra',
+
       DENIED: 'Từ chối truy cập',
 
       BARRIER_OVERRIDE: 'Điều khiển barrier',
@@ -1473,39 +1528,7 @@ export class IotComponent implements OnInit {
   formatDate(
     value: string | null | undefined
   ): string {
-
-    if (!value) return '—';
-
-    const normalized =
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
-        ? value
-        : `${value}Z`;
-
-    const date = new Date(normalized);
-
-    if (Number.isNaN(date.getTime())) {
-
-      return '—';
-
-    }
-
-    return new Intl.DateTimeFormat('vi-VN', {
-
-      timeZone: 'Asia/Ho_Chi_Minh',
-
-      day: '2-digit',
-
-      month: '2-digit',
-
-      year: 'numeric',
-
-      hour: '2-digit',
-
-      minute: '2-digit',
-
-      second: '2-digit'
-
-    }).format(date);
+    return formatVnDate(value, true);
   }
 
   // ==========================
@@ -1514,32 +1537,37 @@ export class IotComponent implements OnInit {
 
   private appendError(
     section: string,
-    error: any
+    error: unknown
   ): void {
+    const httpErr = error as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
     let message = 'Không thể lấy dữ liệu.';
 
-    if (error?.status === 0) {
+    if (httpErr?.status === 0) {
 
       message = 'Không kết nối được Backend.';
 
-    } else if (error?.status === 401) {
+    } else if (httpErr?.status === 401) {
 
       message = 'Phiên đăng nhập không hợp lệ.';
 
-    } else if (error?.status === 403) {
+    } else if (httpErr?.status === 403) {
 
       message = 'Không có quyền truy cập.';
 
-    } else if (error?.name === 'TimeoutError') {
+    } else if (httpErr?.name === 'TimeoutError') {
 
       message = 'Backend phản hồi quá thời gian chờ.';
 
     } else if (
-      typeof error?.error?.detail === 'string'
+      typeof httpErr?.error?.detail === 'string'
     ) {
 
-      message = error.error.detail;
+      message = httpErr.error.detail;
 
     }
 

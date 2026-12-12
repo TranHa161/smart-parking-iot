@@ -1,7 +1,7 @@
 import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { InputTextModule } from 'primeng/inputtext';
 import { PasswordModule } from 'primeng/password';
 import { ButtonModule } from 'primeng/button';
@@ -30,7 +30,7 @@ import { AuthService } from '../../services/auth.service';
           <p class="lead">Điền thông tin để bắt đầu sử dụng ParkSmart.</p>
           <div class="form-field">
             <label for="name">Họ và tên</label>
-            <input pInputText id="name" name="name" [(ngModel)]="name" placeholder="Nguyễn Văn A" autocomplete="name" required>
+            <input pInputText id="name" name="name" [(ngModel)]="name" placeholder="Nhập họ và tên" autocomplete="name" required>
           </div>
           <div class="form-field">
             <label for="email">Email</label>
@@ -48,9 +48,17 @@ import { AuthService } from '../../services/auth.service';
             <label for="confirmPassword">Xác nhận mật khẩu</label>
             <p-password inputId="confirmPassword" name="confirmPassword" [(ngModel)]="confirmPassword" [feedback]="false" [toggleMask]="true" placeholder="Nhập lại mật khẩu" autocomplete="new-password" />
           </div>
-          <p-button type="submit" label="Tạo tài khoản" icon="pi pi-user-plus" iconPos="right" styleClass="full-button" [disabled]="!name.trim() || !email.trim() || !phone.trim() || password.length < 6 || !confirmPassword"></p-button>
-          <p class="error-text" *ngIf="error">{{ error }}</p>
-          <p class="auth-bottom">Đã có tài khoản? <a routerLink="/login"><b>Đăng nhập</b></a></p>
+          <p-button
+            type="submit"
+            label="Tạo tài khoản"
+            icon="pi pi-user-plus"
+            iconPos="right"
+            styleClass="full-button"
+            [loading]="loading"
+            [disabled]="loading || !name.trim() || !email.trim() || !phone.trim() || password.length < 6 || !confirmPassword"
+          ></p-button>
+          <p class="error-text" *ngIf="error" role="alert">{{ error }}</p>
+          <p class="auth-bottom">Đã có tài khoản? <a routerLink="/login" [queryParams]="returnUrl ? { returnUrl } : {}"><b>Đăng nhập</b></a></p>
         </form>
       </main>
     </div>
@@ -63,10 +71,25 @@ export class RegisterComponent {
   password = '';
   confirmPassword = '';
   error = '';
+  loading = false;
+  returnUrl = '';
 
-  constructor(private auth: AuthService, private router: Router) {}
+  constructor(
+    private auth: AuthService,
+    private router: Router,
+    private route: ActivatedRoute
+  ) {
+    const raw = this.route.snapshot.queryParamMap.get('returnUrl') || '';
+    this.returnUrl = this.isSafeRelativeUrl(raw) ? raw : '';
+  }
+
+  private isSafeRelativeUrl(url: string): boolean {
+    return url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/admin');
+  }
 
   submit(): void {
+    if (this.loading) return;
+
     this.error = '';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.email.trim())) {
       this.error = 'Vui lòng nhập email hợp lệ.';
@@ -85,19 +108,34 @@ export class RegisterComponent {
       return;
     }
 
+    this.loading = true;
     this.auth.register(
       this.name.trim(),
       this.email.trim(),
       this.phone.trim(),
       this.password
     ).subscribe({
-      next: () => {
-        this.router.navigateByUrl('/login');
+      next: response => {
+        this.loading = false;
+        // Backend trả sẵn access_token + user -> tự đăng nhập và đi thẳng tới returnUrl hoặc /booking
+        if (response?.access_token && response?.user) {
+          this.router.navigateByUrl(this.returnUrl || '/booking');
+        } else {
+          this.router.navigate(['/login'], {
+            queryParams: this.returnUrl ? { returnUrl: this.returnUrl } : {}
+          });
+        }
       },
-      error: (err) => {
-        this.error = err.error?.detail || 'Đăng ký thất bại.';
+      error: (err: unknown) => {
+        this.loading = false;
+        const httpErr = err as { status?: number; error?: { detail?: unknown } };
+        if (httpErr?.status === 0) {
+          this.error = 'Không thể kết nối đến máy chủ.';
+          return;
+        }
+        const detail = httpErr?.error?.detail;
+        this.error = typeof detail === 'string' ? detail : 'Đăng ký thất bại.';
       }
     });
-
   }
 }

@@ -1,11 +1,13 @@
 
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
 import { environment } from '../../environments/environment';
 
 import {
+  AdminBookingListResponse,
+  AdminBookingQuery,
   BookingCreateRequest,
   BookingResponse,
   BookingVerifyRequest,
@@ -59,6 +61,37 @@ export class BookingService {
     return this.http.post<BookingResponse>(
       `${this.apiUrl}/${id}/cancel`,
       {}
+    );
+  }
+
+  // Danh sách booking toàn bãi cho Admin (phân trang server)
+  getAdminBookings(
+    query: AdminBookingQuery = {}
+  ): Observable<AdminBookingListResponse> {
+    let params = new HttpParams();
+
+    if (query.status) {
+      params = params.set('status', query.status);
+    }
+    if (query.from) {
+      params = params.set('from', query.from);
+    }
+    if (query.to) {
+      params = params.set('to', query.to);
+    }
+    if (query.q && query.q.trim()) {
+      params = params.set('q', query.q.trim());
+    }
+    if (query.limit != null) {
+      params = params.set('limit', String(query.limit));
+    }
+    if (query.offset != null) {
+      params = params.set('offset', String(query.offset));
+    }
+
+    return this.http.get<AdminBookingListResponse>(
+      this.apiUrl,
+      { params }
     );
   }
 

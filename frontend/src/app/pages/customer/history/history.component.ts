@@ -32,6 +32,8 @@ import {
   BookingResponse
 } from '../../../models/parking.models';
 
+import { formatVnDate, parseApiDate } from '../../../shared/date.util';
+
 type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
 
 @Component({
@@ -122,7 +124,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
 
       @if (error()) {
 
-        <div class="error-box">
+        <div class="error-box" role="alert">
 
           <i class="pi pi-exclamation-circle"></i>
 
@@ -1212,9 +1214,9 @@ export class HistoryComponent implements OnInit {
       })
       .sort((a, b) =>
 
-        (this.parseDate(b.created_at) || 0) -
+        (parseApiDate(b.created_at)?.getTime() ?? 0) -
 
-        (this.parseDate(a.created_at) || 0)
+        (parseApiDate(a.created_at)?.getTime() ?? 0)
 
       );
 
@@ -1595,7 +1597,10 @@ export class HistoryComponent implements OnInit {
       )
       .subscribe(() => {
 
-        if (!this.loading()) {
+        if (
+          !this.loading() &&
+          this.websocketService.status() !== 'CONNECTED'
+        ) {
 
           this.requestRefresh();
 
@@ -1839,44 +1844,8 @@ export class HistoryComponent implements OnInit {
 
   }
 
-  private parseDate(value?: string | null): number {
-
-    if (!value) return NaN;
-
-    const normalized =
-
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
-
-        ? value
-
-        : value + 'Z';
-
-    return new Date(normalized).getTime();
-
-  }
-
   formatDate(value?: string | null): string {
-
-    const timestamp = this.parseDate(value);
-
-    if (!Number.isFinite(timestamp)) {
-
-      return '—';
-
-    }
-
-    return new Date(timestamp).toLocaleString(
-
-      'vi-VN',
-
-      {
-
-        timeZone: 'Asia/Ho_Chi_Minh'
-
-      }
-
-    );
-
+    return formatVnDate(value, true);
   }
 
   formatCurrency(value?: number | null): string {
@@ -1901,33 +1870,38 @@ export class HistoryComponent implements OnInit {
   // ERROR HANDLING
   // ==========================
 
-  private getErrorMessage(err: any): string {
+  private getErrorMessage(err: unknown): string {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
-    if (err?.status === 0) {
+    if (httpErr?.status === 0) {
 
       return 'Không thể kết nối Backend.';
 
     }
 
-    if (err?.name === 'TimeoutError') {
+    if (httpErr?.name === 'TimeoutError') {
 
       return 'Backend phản hồi quá thời gian chờ.';
 
     }
 
-    if (err?.status === 401) {
+    if (httpErr?.status === 401) {
 
       return 'Phiên đăng nhập không còn hợp lệ.';
 
     }
 
-    if (err?.status === 403) {
+    if (httpErr?.status === 403) {
 
       return 'Bạn không có quyền xem lịch sử đặt chỗ.';
 
     }
 
-    const detail = err?.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
 
@@ -1937,11 +1911,9 @@ export class HistoryComponent implements OnInit {
 
     if (Array.isArray(detail)) {
 
-      return detail.map(
-
-        item => item.msg || 'Dữ liệu không hợp lệ'
-
-      ).join('; ');
+      return detail
+        .map((item: { msg?: string }) => item.msg || 'Dữ liệu không hợp lệ')
+        .join('; ');
 
     }
 

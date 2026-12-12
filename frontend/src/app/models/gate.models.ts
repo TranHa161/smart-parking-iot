@@ -15,6 +15,8 @@ export interface GatewayStatus {
   mqtt_connected: boolean;
   gateway_online: boolean;
   gateway_last_seen: string | null;
+  mqtt_gateway_online?: boolean;
+  usb_gateway_online?: boolean;
 }
 
 // Thẻ RFID
@@ -125,6 +127,7 @@ export interface PaymentConfirmResponse {
   session_id: number;
   total_fee: number;
   status?: SessionStatus;
+  card_released?: boolean;
   command_sent: boolean;
 }
 

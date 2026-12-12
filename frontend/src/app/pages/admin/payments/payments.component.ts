@@ -9,6 +9,8 @@ import {
 } from '@angular/core';
 
 import { FormsModule } from '@angular/forms';
+import { ConfirmDialogModule } from 'primeng/confirmdialog';
+import { ConfirmationService } from 'primeng/api';
 
 import {
   finalize,
@@ -31,6 +33,10 @@ import { WebsocketService } from '../../../services/websocket.service';
 import { ParkingSession } from '../../../models/gate.models';
 
 import { RevenueReportComponent } from './revenue-report/revenue-report';
+import {
+  formatVnDate,
+  toVnDateKey
+} from '../../../shared/date.util';
 
 type PaymentTab =
   'pending' |
@@ -42,8 +48,10 @@ type PaymentTab =
   standalone: true,
   imports: [
     FormsModule,
+    ConfirmDialogModule,
     RevenueReportComponent
   ],
+  providers: [ConfirmationService],
 
   template: `
     <div class="payments-page">
@@ -515,8 +523,8 @@ type PaymentTab =
             </label>
 
             <p class="helper-text">
-              Xác nhận thanh toán có thể gửi lệnh
-              mở barrier OUT.
+              Xác nhận thanh toán sẽ gửi lệnh mở barrier OUT,
+              kết thúc phiên gửi xe và thu hồi thẻ RFID về kho.
             </p>
 
             <div class="modal-actions">
@@ -556,6 +564,8 @@ type PaymentTab =
         </div>
 
       }
+
+      <p-confirmdialog />
 
     </div>
   `,
@@ -1048,6 +1058,8 @@ export class PaymentsComponent implements OnInit {
   private readonly authService = inject(AuthService);
 
   readonly websocketService = inject(WebsocketService);
+
+  private readonly confirmationService = inject(ConfirmationService);
 
   private readonly connectionStatus$ =
     toObservable(this.websocketService.status);
@@ -1757,36 +1769,9 @@ export class PaymentsComponent implements OnInit {
 
     }
 
-    const date = this.parseDate(value);
+    const localDate = toVnDateKey(value);
 
-    if (!date) return false;
-
-    const parts = new Intl.DateTimeFormat('en-CA', {
-
-      timeZone: 'Asia/Ho_Chi_Minh',
-
-      year: 'numeric',
-
-      month: '2-digit',
-
-      day: '2-digit'
-
-    }).formatToParts(date);
-
-    const year = parts.find(
-      part => part.type === 'year'
-    )?.value;
-
-    const month = parts.find(
-      part => part.type === 'month'
-    )?.value;
-
-    const day = parts.find(
-      part => part.type === 'day'
-    )?.value;
-
-    const localDate =
-      year + '-' + month + '-' + day;
+    if (!localDate) return false;
 
     return (
 
@@ -1938,35 +1923,25 @@ export class PaymentsComponent implements OnInit {
 
     }
 
-    const confirmed = window.confirm(
+    this.confirmationService.confirm({
+      header: 'Xác nhận đã đối soát giao dịch',
+      message:
+        'Bạn đã đối soát với nhân viên liên quan, tiền mặt thực nhận và trạng thái Backend của phiên #' +
+        current.id +
+        ' chưa? Chỉ mở khóa khi đã xác định rõ kết quả giao dịch trước đó. Không thu tiền trùng.',
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Đã đối soát, mở khóa',
+      rejectLabel: 'Hủy',
+      accept: () => {
+        this.uncertainSessionIds.update(ids =>
+          ids.filter(id => id !== current.id)
+        );
 
-      'Bạn đã đối soát với nhân viên liên quan, ' +
-
-      'tiền mặt thực nhận và trạng thái Backend ' +
-
-      'của phiên #' + current.id + ' chưa? ' +
-
-      'Chỉ mở khóa khi đã xác định rõ kết quả ' +
-
-      'giao dịch trước đó. Không thu tiền trùng.'
-
-    );
-
-    if (!confirmed) return;
-
-    this.uncertainSessionIds.update(ids =>
-
-      ids.filter(id => id !== current.id)
-
-    );
-
-    this.showMessage(
-
-      'Đã bỏ khóa xác minh trên giao diện. ' +
-
-      'Chưa thực hiện thanh toán.'
-
-    );
+        this.showMessage(
+          'Đã bỏ khóa xác minh trên giao diện. Chưa thực hiện thanh toán.'
+        );
+      }
+    });
 
   }
 
@@ -2111,30 +2086,24 @@ export class PaymentsComponent implements OnInit {
 
         }
 
+        const cardReleasedText =
+          response.card_released === false
+            ? ''
+            : ', thẻ đã được thu hồi về kho';
+
         if (response.command_sent === true) {
 
           this.showMessage(
-
-            'Backend đã phản hồi thanh toán thành công ' +
-
-            'và gửi lệnh mở barrier OUT. ' +
-
-            'Cần kiểm tra thiết bị thực tế.'
-
+            `Đã thu tiền, đã mở cổng OUT${cardReleasedText}.`
           );
 
         } else {
 
           this.showMessage(
-
-            'Backend đã phản hồi thanh toán thành công. ' +
-
-            'Chưa xác nhận được việc gửi lệnh mở barrier. ' +
-
-            'Không thu tiền lần nữa; kiểm tra cổng OUT.',
-
+            `Đã thu tiền và kết thúc phiên${cardReleasedText}. ` +
+            'Chưa xác nhận được lệnh mở barrier OUT — ' +
+            'không thu tiền lần nữa; hãy kiểm tra hoặc mở cổng thủ công.',
             true
-
           );
 
         }
@@ -2142,28 +2111,35 @@ export class PaymentsComponent implements OnInit {
       },
 
       error: err => {
-
-        this.markUncertain(current.id);
+        const httpErr = err as { status?: number; name?: string };
+        const status = httpErr?.status;
+        const isUncertainFailure =
+          status === 0 ||
+          httpErr?.name === 'TimeoutError' ||
+          (typeof status === 'number' && status >= 500) ||
+          status === undefined;
 
         this.resetPaymentForm();
 
-        this.showMessage(
-
-          this.getErrorMessage(
-
-            err,
-
-            'Không xác định được kết quả thanh toán.'
-
-          ) +
-
-          ' Cần đối soát giao dịch. ' +
-
-          'Không thu tiền lần nữa khi chưa xác minh.',
-
-          true
-
-        );
+        if (isUncertainFailure) {
+          this.markUncertain(current.id);
+          this.showMessage(
+            this.getErrorMessage(
+              err,
+              'Không xác định được kết quả thanh toán.'
+            ) +
+            ' Cần đối soát giao dịch. Không thu tiền lần nữa khi chưa xác minh.',
+            true
+          );
+        } else {
+          this.showMessage(
+            this.getErrorMessage(
+              err,
+              'Không thể xác nhận thanh toán cho phiên này.'
+            ),
+            true
+          );
+        }
 
       }
 
@@ -2193,41 +2169,8 @@ export class PaymentsComponent implements OnInit {
   // DISPLAY HELPERS
   // ==========================
 
-  private parseDate(
-    value?: string | null
-  ): Date | null {
-
-    if (!value) return null;
-
-    const hasTimezone =
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
-
-    const date = new Date(
-
-      hasTimezone ? value : value + 'Z'
-
-    );
-
-    return Number.isNaN(date.getTime())
-
-      ? null
-
-      : date;
-
-  }
-
   formatDate(value?: string | null): string {
-
-    const date = this.parseDate(value);
-
-    if (!date) return '—';
-
-    return date.toLocaleString('vi-VN', {
-
-      timeZone: 'Asia/Ho_Chi_Minh'
-
-    });
-
+    return formatVnDate(value, true);
   }
 
   formatCurrency(value: number): string {
@@ -2262,35 +2205,40 @@ export class PaymentsComponent implements OnInit {
   // ==========================
 
   private getErrorMessage(
-    err: any,
+    err: unknown,
     fallback: string
   ): string {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
-    if (err?.status === 0) {
+    if (httpErr?.status === 0) {
 
       return 'Không thể kết nối Backend.';
 
     }
 
-    if (err?.status === 401) {
+    if (httpErr?.status === 401) {
 
       return 'Phiên đăng nhập không hợp lệ.';
 
     }
 
-    if (err?.status === 403) {
+    if (httpErr?.status === 403) {
 
       return 'Bạn không có quyền thanh toán.';
 
     }
 
-    if (err?.name === 'TimeoutError') {
+    if (httpErr?.name === 'TimeoutError') {
 
       return 'Backend phản hồi quá thời gian chờ.';
 
     }
 
-    const detail = err?.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
 
@@ -2300,11 +2248,9 @@ export class PaymentsComponent implements OnInit {
 
     if (Array.isArray(detail)) {
 
-      return detail.map(
-
-        item => item.msg || 'Dữ liệu không hợp lệ'
-
-      ).join('; ');
+      return detail
+        .map((item: { msg?: string }) => item.msg || 'Dữ liệu không hợp lệ')
+        .join('; ');
 
     }
 

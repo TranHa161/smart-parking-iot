@@ -20,7 +20,8 @@ import {
   WebSocketStatus,
   WebSocketEventMap,
   WebSocketEventType,
-  WebSocketMessage
+  WebSocketMessage,
+  WebSocketOutgoingMessage
 } from '../models/websocket.models';
 
 @Injectable({
@@ -47,8 +48,6 @@ export class WebsocketService implements OnDestroy {
 
   private readonly maxReconnectDelay = 30000;
 
-  private readonly maxReconnectAttempts = 10;
-
   private manuallyClosed = true;
 
   private connectionVersion = 0;
@@ -65,6 +64,12 @@ export class WebsocketService implements OnDestroy {
   readonly messages$ =
     this.messagesSubject.asObservable();
 
+  private readonly connectedSubject =
+    new Subject<void>();
+
+  readonly connected$ =
+    this.connectedSubject.asObservable();
+
   private readonly reconnectedSubject =
     new Subject<void>();
 
@@ -73,9 +78,29 @@ export class WebsocketService implements OnDestroy {
 
   private hasConnectedBefore = false;
 
+  private readonly handleOnline = (): void => {
+    this.triggerImmediateReconnect();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'visible'
+    ) {
+      this.triggerImmediateReconnect();
+    }
+  };
+
   constructor(
     private authService: AuthService
-  ) {}
+  ) {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+  }
 
   // ==========================
   // PUBLIC CONNECTION
@@ -247,6 +272,8 @@ export class WebsocketService implements OnDestroy {
 
       this.connectionStatus.set('CONNECTED');
 
+      this.connectedSubject.next();
+
       if (shouldResync) {
 
         this.reconnectedSubject.next();
@@ -393,8 +420,49 @@ export class WebsocketService implements OnDestroy {
   }
 
   // ==========================
+  // SEND MESSAGE
+  // ==========================
+
+  send(
+    payload: WebSocketOutgoingMessage | Record<string, unknown>
+  ): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+
+    try {
+      this.socket.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ==========================
   // RECONNECT
   // ==========================
+
+  private triggerImmediateReconnect(): void {
+    if (this.manuallyClosed || !this.channel) {
+      return;
+    }
+
+    const socketActive =
+      this.socket?.readyState === WebSocket.OPEN ||
+      this.socket?.readyState === WebSocket.CONNECTING;
+
+    if (socketActive) {
+      return;
+    }
+
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    this.reconnectAttempts = 0;
+    this.openSocket();
+  }
 
   private scheduleReconnect(): void {
 
@@ -405,23 +473,10 @@ export class WebsocketService implements OnDestroy {
       return;
     }
 
-    if (
-      this.reconnectAttempts >=
-      this.maxReconnectAttempts
-    ) {
-
-      this.connectionStatus.set('DISCONNECTED');
-
-      return;
-    }
-
+    const exponent = Math.min(this.reconnectAttempts, 6);
     const delay = Math.min(
-
-      this.reconnectDelay *
-        Math.pow(2, this.reconnectAttempts),
-
+      this.reconnectDelay * Math.pow(2, exponent),
       this.maxReconnectDelay
-
     );
 
     this.reconnectAttempts++;
@@ -503,9 +558,19 @@ export class WebsocketService implements OnDestroy {
 
   ngOnDestroy(): void {
 
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleOnline);
+    }
+
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+
     this.disconnect();
 
     this.messagesSubject.complete();
+
+    this.connectedSubject.complete();
 
     this.reconnectedSubject.complete();
   }

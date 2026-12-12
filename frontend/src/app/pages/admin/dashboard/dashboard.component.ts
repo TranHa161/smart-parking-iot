@@ -27,6 +27,7 @@ import {
 
 import { ReportService } from '../../../services/report.service';
 import { GateService } from '../../../services/gate.service';
+import { SlotService } from '../../../services/slot.service';
 import { WebsocketService } from '../../../services/websocket.service';
 
 import {
@@ -39,6 +40,10 @@ import {
 import {
   GatewayStatus
 } from '../../../models/gate.models';
+
+import { SlotStatus } from '../../../models/parking.models';
+import { SlotUpdatedData } from '../../../models/websocket.models';
+import { formatVnDate } from '../../../shared/date.util';
 
 
 @Component({
@@ -1122,6 +1127,12 @@ export class DashboardComponent implements OnInit {
 
   private readonly refreshSubject = new Subject<void>();
 
+  private readonly revenueRefreshSubject = new Subject<void>();
+
+  private readonly activityRefreshSubject = new Subject<void>();
+
+  private readonly slotStatusMap = new Map<number, SlotStatus>();
+
   private refreshPending = false;
 
   // ==========================
@@ -1222,6 +1233,7 @@ export class DashboardComponent implements OnInit {
   constructor(
     private reportService: ReportService,
     private gateService: GateService,
+    private slotService: SlotService,
     public websocketService: WebsocketService
   ) {}
 
@@ -1274,7 +1286,7 @@ export class DashboardComponent implements OnInit {
     this.refreshSubject
       .pipe(
 
-        auditTime(1500),
+        auditTime(10000),
 
         takeUntilDestroyed(this.destroyRef)
 
@@ -1283,6 +1295,24 @@ export class DashboardComponent implements OnInit {
 
         this.loadDashboard();
 
+      });
+
+    this.revenueRefreshSubject
+      .pipe(
+        auditTime(10000),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(() => {
+        this.refreshRevenueAndSummary();
+      });
+
+    this.activityRefreshSubject
+      .pipe(
+        auditTime(10000),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(() => {
+        this.refreshActivityAndTraffic();
       });
 
   }
@@ -1299,70 +1329,145 @@ export class DashboardComponent implements OnInit {
 
   private setupRealtimeListeners(): void {
 
-    const refreshEvents = new Set<string>([
+    // Cập nhật số slot trực tiếp trong bộ nhớ, không gọi lại 5 API báo cáo
+    this.websocketService
+      .on('SLOT_UPDATED')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(data => {
+        this.lastRealtimeUpdate.set(new Date().toISOString());
+        this.applySlotUpdateInMemory(data);
+      });
 
-      'SLOT_UPDATED',
+    // Cập nhật trạng thái Gateway trực tiếp
+    this.websocketService
+      .on('GATEWAY_STATUS')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(data => {
+        this.lastRealtimeUpdate.set(new Date().toISOString());
+        this.gateway.update(current => ({
+          mqtt_connected: current?.mqtt_connected ?? true,
+          gateway_online: data.online,
+          gateway_last_seen: data.last_seen ?? current?.gateway_last_seen ?? null
+        }));
+      });
 
-      'GATEWAY_STATUS',
+    // Chỉ tải lại doanh thu khi có PAYMENT_CONFIRMED (gom sự kiện 10 giây)
+    this.websocketService
+      .on('PAYMENT_CONFIRMED')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        this.lastRealtimeUpdate.set(new Date().toISOString());
+        this.revenueRefreshSubject.next();
+      });
 
-      'RFID_SCANNED',
-
+    const activityEvents = new Set<string>([
       'BOOKING_VERIFIED',
-
       'BOOKING_EXPIRED',
-
       'BOOKING_CANCELLED',
-
       'ENTRY_EXPIRED',
-
       'GATE_EVENT',
-
       'GATE_DENIED',
-
       'PAYMENT_REQUIRED',
-
-      'PAYMENT_CONFIRMED',
-
       'VEHICLE_EXITED',
-
       'BARRIER_OVERRIDE'
-
     ]);
 
     this.websocketService.messages$
       .pipe(
-
-        filter(message =>
-          refreshEvents.has(message.event)
-        ),
-
+        filter(message => activityEvents.has(message.event)),
         takeUntilDestroyed(this.destroyRef)
-
       )
       .subscribe(() => {
-
-        this.lastRealtimeUpdate.set(
-          new Date().toISOString()
-        );
-
-        this.requestRefresh();
-
+        this.lastRealtimeUpdate.set(new Date().toISOString());
+        this.activityRefreshSubject.next();
       });
 
-    // Đồng bộ lại sau khi mất kết nối
-
+    // Đồng bộ lại toàn bộ sau khi mất kết nối
     this.websocketService.reconnected$
-      .pipe(
-
-        takeUntilDestroyed(this.destroyRef)
-
-      )
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {
-
-        this.requestRefresh();
-
+        this.loadDashboard();
       });
 
+  }
+
+  private applySlotUpdateInMemory(data: SlotUpdatedData): void {
+    if (!data || typeof data.id !== 'number') {
+      return;
+    }
+
+    this.slotStatusMap.set(data.id, data.status);
+
+    let available = 0;
+    let reserved = 0;
+    let occupied = 0;
+    for (const status of this.slotStatusMap.values()) {
+      if (status === 'AVAILABLE') available++;
+      else if (status === 'RESERVED') reserved++;
+      else if (status === 'OCCUPIED') occupied++;
+    }
+
+    const total = this.slotStatusMap.size;
+    this.summary.update(current => {
+      if (!current) {
+        return current;
+      }
+      return {
+        ...current,
+        total_slots: total,
+        available_slots: available,
+        reserved_slots: reserved,
+        occupied_slots: occupied
+      };
+    });
+  }
+
+  private refreshRevenueAndSummary(): void {
+    forkJoin({
+      summary: this.reportService.getSummary().pipe(
+        timeout(15000),
+        catchError(() => of(null))
+      ),
+      revenue: this.reportService.getRevenue(7, 'day').pipe(
+        timeout(15000),
+        catchError(() => of(null))
+      ),
+      events: this.reportService.getGateEvents(5).pipe(
+        timeout(15000),
+        catchError(() => of(null))
+      )
+    })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(result => {
+        if (result.summary !== null) this.summary.set(result.summary);
+        if (result.revenue !== null) this.revenue.set(result.revenue);
+        if (result.events !== null) this.events.set(result.events);
+        this.lastUpdated.set(new Date().toISOString());
+      });
+  }
+
+  private refreshActivityAndTraffic(): void {
+    forkJoin({
+      summary: this.reportService.getSummary().pipe(
+        timeout(15000),
+        catchError(() => of(null))
+      ),
+      traffic: this.reportService.getTraffic(1).pipe(
+        timeout(15000),
+        catchError(() => of(null))
+      ),
+      events: this.reportService.getGateEvents(5).pipe(
+        timeout(15000),
+        catchError(() => of(null))
+      )
+    })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(result => {
+        if (result.summary !== null) this.summary.set(result.summary);
+        if (result.traffic !== null) this.traffic.set(result.traffic);
+        if (result.events !== null) this.events.set(result.events);
+        this.lastUpdated.set(new Date().toISOString());
+      });
   }
 
   // ==========================
@@ -1481,6 +1586,13 @@ export class DashboardComponent implements OnInit {
 
           })
 
+        ),
+
+      slots: this.slotService
+        .getSlots()
+        .pipe(
+          timeout(15000),
+          catchError(() => of(null))
         )
 
     })
@@ -1538,6 +1650,13 @@ export class DashboardComponent implements OnInit {
 
           this.events.set(result.events);
 
+        }
+
+        if (result.slots !== null) {
+          this.slotStatusMap.clear();
+          for (const slot of result.slots) {
+            this.slotStatusMap.set(slot.id, slot.status);
+          }
         }
 
         if (!this.errorMessage()) {
@@ -1602,28 +1721,7 @@ export class DashboardComponent implements OnInit {
   }
 
   formatDate(value?: string | null): string {
-
-    if (!value) return '—';
-
-    const hasTimezone =
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
-
-    const date = new Date(
-      hasTimezone ? value : value + 'Z'
-    );
-
-    if (Number.isNaN(date.getTime())) {
-
-      return '—';
-
-    }
-
-    return date.toLocaleString('vi-VN', {
-
-      timeZone: 'Asia/Ho_Chi_Minh'
-
-    });
-
+    return formatVnDate(value, true);
   }
 
   getEventLabel(eventType: string): string {
@@ -1643,6 +1741,8 @@ export class DashboardComponent implements OnInit {
       PAYMENT_CONFIRMED: 'Xác nhận thanh toán',
 
       VEHICLE_EXITED: 'Xác nhận xe đã ra',
+
+      EXIT_REOPEN: 'Mở lại cổng ra',
 
       DENIED: 'Từ chối truy cập',
 
@@ -1693,32 +1793,37 @@ export class DashboardComponent implements OnInit {
 
   private appendError(
     section: string,
-    err: any
+    err: unknown
   ): void {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
     let message = 'Không tải được dữ liệu.';
 
-    if (err?.status === 0) {
+    if (httpErr?.status === 0) {
 
       message = 'Không thể kết nối Backend.';
 
-    } else if (err?.status === 401) {
+    } else if (httpErr?.status === 401) {
 
       message = 'Phiên đăng nhập không hợp lệ.';
 
-    } else if (err?.status === 403) {
+    } else if (httpErr?.status === 403) {
 
       message = 'Không có quyền truy cập.';
 
-    } else if (err?.name === 'TimeoutError') {
+    } else if (httpErr?.name === 'TimeoutError') {
 
       message = 'Backend phản hồi quá thời gian chờ.';
 
     } else if (
-      typeof err?.error?.detail === 'string'
+      typeof httpErr?.error?.detail === 'string'
     ) {
 
-      message = err.error.detail;
+      message = httpErr.error.detail;
 
     }
 

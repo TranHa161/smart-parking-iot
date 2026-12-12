@@ -17,6 +17,8 @@ import {
 } from '@angular/router';
 
 import { ButtonModule } from 'primeng/button';
+import { ConfirmDialogModule } from 'primeng/confirmdialog';
+import { ConfirmationService } from 'primeng/api';
 
 import {
   Subject,
@@ -38,6 +40,7 @@ import {
 import { AuthService } from '../../services/auth.service';
 import { BookingService } from '../../services/booking.service';
 import { WebsocketService } from '../../services/websocket.service';
+import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
 @Component({
   selector: 'app-confirmation',
@@ -47,50 +50,14 @@ import { WebsocketService } from '../../services/websocket.service';
   imports: [
     CommonModule,
     RouterLink,
-    ButtonModule
+    ButtonModule,
+    ConfirmDialogModule
   ],
+
+  providers: [ConfirmationService],
 
   template: `
     <div class="shell">
-
-      <!-- TOPBAR -->
-
-      <header class="topbar">
-
-        <a class="brand" routerLink="/home">
-
-          <span class="brand-mark">
-            <i class="pi pi-car"></i>
-          </span>
-
-          ParkSmart
-
-        </a>
-
-        <nav class="nav">
-
-          <a routerLink="/home">
-            Trang chủ
-          </a>
-
-          <a routerLink="/booking">
-            Đặt chỗ
-          </a>
-
-          <button
-            pButton
-            type="button"
-            severity="secondary"
-            [outlined]="true"
-            [disabled]="cancelling()"
-            (click)="logout()"
-          >
-            Đăng xuất
-          </button>
-
-        </nav>
-
-      </header>
 
       <main class="page">
 
@@ -191,7 +158,7 @@ import { WebsocketService } from '../../services/websocket.service';
 
         @if (loadError()) {
 
-          <div class="confirmation-error">
+          <div class="confirmation-error" role="alert">
 
             <strong>
               Không thể đồng bộ thông tin đặt chỗ
@@ -855,6 +822,8 @@ import { WebsocketService } from '../../services/websocket.service';
 
       </main>
 
+      <p-confirmdialog />
+
     </div>
   `,
 
@@ -1142,6 +1111,8 @@ export class ConfirmationComponent implements OnInit {
   private readonly auth = inject(AuthService);
 
   private readonly bookingService = inject(BookingService);
+
+  private readonly confirmationService = inject(ConfirmationService);
 
   readonly websocketService = inject(WebsocketService);
 
@@ -2165,13 +2136,9 @@ export class ConfirmationComponent implements OnInit {
           );
 
         if (
-
-          active ||
-
+          (this.websocketService.status() !== 'CONNECTED' && active) ||
           !this.bookingReady() ||
-
           this.cancellationUncertain()
-
         ) {
 
           this.requestRefresh();
@@ -2196,20 +2163,22 @@ export class ConfirmationComponent implements OnInit {
 
     if (!booking) return;
 
-    const confirmed = window.confirm(
+    this.confirmationService.confirm({
+      header: 'Xác nhận hủy đặt chỗ',
+      message:
+        `Bạn có chắc chắn muốn hủy đặt chỗ BK-${booking.id}? ` +
+        'Vị trí đang giữ sẽ được giải phóng nếu Backend xác nhận hủy thành công.',
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Hủy đặt chỗ',
+      rejectLabel: 'Đóng',
+      accept: () => {
+        this.executeCancelBooking(booking);
+      }
+    });
 
-      'Bạn có chắc chắn muốn hủy đặt chỗ BK-' +
+  }
 
-      booking.id +
-
-      '? Vị trí đang giữ sẽ được giải phóng ' +
-
-      'nếu Backend xác nhận hủy thành công.'
-
-    );
-
-    if (!confirmed) return;
-
+  private executeCancelBooking(booking: BookingResponse): void {
     this.cancelling.set(true);
 
     this.bookingReady.set(false);
@@ -2449,43 +2418,12 @@ export class ConfirmationComponent implements OnInit {
   }
 
   private parseDate(value?: string | null): number {
-
-    if (!value) return NaN;
-
-    const normalized =
-
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
-
-        ? value
-
-        : value + 'Z';
-
-    return new Date(normalized).getTime();
-
+    const parsed = parseApiDate(value);
+    return parsed ? parsed.getTime() : NaN;
   }
 
   formatDate(value?: string | null): string {
-
-    const timestamp = this.parseDate(value);
-
-    if (!Number.isFinite(timestamp)) {
-
-      return '—';
-
-    }
-
-    return new Date(timestamp).toLocaleString(
-
-      'vi-VN',
-
-      {
-
-        timeZone: 'Asia/Ho_Chi_Minh'
-
-      }
-
-    );
-
+    return formatVnDate(value, true);
   }
 
   // ==========================
@@ -2504,41 +2442,46 @@ export class ConfirmationComponent implements OnInit {
   }
 
   private getErrorMessage(
-    err: any,
+    err: unknown,
     fallback: string
   ): string {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
-    if (err?.status === 0) {
+    if (httpErr?.status === 0) {
 
       return 'Không thể kết nối Backend.';
 
     }
 
-    if (err?.name === 'TimeoutError') {
+    if (httpErr?.name === 'TimeoutError') {
 
       return 'Backend phản hồi quá thời gian chờ.';
 
     }
 
-    if (err?.status === 401) {
+    if (httpErr?.status === 401) {
 
       return 'Phiên đăng nhập không hợp lệ.';
 
     }
 
-    if (err?.status === 403) {
+    if (httpErr?.status === 403) {
 
       return 'Bạn không có quyền truy cập đặt chỗ này.';
 
     }
 
-    if (err?.status === 404) {
+    if (httpErr?.status === 404) {
 
       return 'Không tìm thấy thông tin đặt chỗ.';
 
     }
 
-    const detail = err?.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
 
@@ -2548,15 +2491,13 @@ export class ConfirmationComponent implements OnInit {
 
     if (Array.isArray(detail)) {
 
-      return detail.map(
-
-        item => item.msg || 'Dữ liệu không hợp lệ'
-
-      ).join('; ');
+      return detail
+        .map((item: { msg?: string }) => item.msg || 'Dữ liệu không hợp lệ')
+        .join('; ');
 
     }
 
-    if (err?.status === 409) {
+    if (httpErr?.status === 409) {
 
       return (
 

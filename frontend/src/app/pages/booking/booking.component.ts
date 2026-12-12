@@ -34,6 +34,7 @@ import {
 } from '@angular/core/rxjs-interop';
 
 import {
+  BookingResponse,
   ParkingSlot,
   SlotStatus
 } from '../../models/parking.models';
@@ -48,9 +49,13 @@ import { BookingService } from '../../services/booking.service';
 
 import { AuthService } from '../../services/auth.service';
 
+import { ConfigService } from '../../services/config.service';
+
 import {
   WebsocketService
 } from '../../services/websocket.service';
+
+import { formatVnDate } from '../../shared/date.util';
 
 @Component({
   selector: 'app-booking',
@@ -66,45 +71,6 @@ import {
 
   template: `
     <div class="shell">
-
-      <!-- TOPBAR -->
-
-      <header class="topbar">
-
-        <a class="brand" routerLink="/home">
-
-          <span class="brand-mark">
-            <i class="pi pi-car"></i>
-          </span>
-
-          ParkSmart
-
-        </a>
-
-        <nav class="nav">
-
-          <a routerLink="/home">
-            Trang chủ
-          </a>
-
-          <a class="active" routerLink="/booking">
-            Đặt chỗ
-          </a>
-
-          <button
-            pButton
-            type="button"
-            severity="secondary"
-            [outlined]="true"
-            [disabled]="submitting()"
-            (click)="logout()"
-          >
-            Đăng xuất
-          </button>
-
-        </nav>
-
-      </header>
 
       <main class="page">
 
@@ -253,6 +219,45 @@ import {
           </div>
 
         }
+
+        @if (activeBooking(); as current) {
+          <section class="panel active-booking-card" role="status">
+            <div class="eyebrow">VÉ ĐANG HOẠT ĐỘNG</div>
+            <h2>Bạn đang có vé #BK-{{ current.id }}</h2>
+            <p class="lead">
+              Mỗi tài khoản chỉ có thể giữ một chỗ hoặc gửi một xe tại cùng một thời điểm.
+            </p>
+
+            <div class="active-booking-meta">
+              <div>
+                <span>Vị trí</span>
+                <strong>{{ current.slot_code || ('Slot #' + current.slot_id) }}</strong>
+              </div>
+              <div>
+                <span>Trạng thái</span>
+                <strong>{{ getActiveStatusLabel(current) }}</strong>
+              </div>
+              <div>
+                <span>Hạn QR / Tạo lúc</span>
+                <strong>{{ formatDate(current.status === 'PENDING' ? current.expires_at : current.created_at) }}</strong>
+              </div>
+            </div>
+
+            <div class="active-booking-actions">
+              <button
+                pButton
+                type="button"
+                icon="pi pi-qrcode"
+                (click)="openActiveBooking(current)"
+              >
+                Xem vé / Mã QR
+              </button>
+              <a class="history-link-btn" routerLink="/history">
+                Xem lịch sử đặt chỗ
+              </a>
+            </div>
+          </section>
+        } @else {
 
         <!-- BOOKING LAYOUT -->
 
@@ -481,7 +486,7 @@ import {
 
             @if (error()) {
 
-              <p class="error-text">
+              <p class="error-text" role="alert">
 
                 {{ error() }}
 
@@ -609,19 +614,30 @@ import {
 
             </div>
 
+            @if (configService.config(); as cfg) {
+              <div class="summary-row">
+                <span>Phí gửi xe</span>
+                <strong>{{ configService.formatHourlyRate(cfg.hourly_rate) }}/giờ</strong>
+              </div>
+
+              <div class="summary-row">
+                <span>Thời hạn giữ chỗ</span>
+                <strong>{{ cfg.booking_expiration_minutes }} phút</strong>
+              </div>
+            }
+
             <div class="notice">
 
               <i class="pi pi-info-circle"></i>
 
               <span>
-
-                Sau khi đặt chỗ thành công,
-                hệ thống sẽ cấp mã QR.
-
-                Bạn cần xuất trình mã QR
-                tại cổng trong thời hạn
-                được quy định bởi Backend.
-
+                @if (configService.config(); as cfg) {
+                  Giá gửi xe {{ configService.formatHourlyRate(cfg.hourly_rate) }}/giờ, làm tròn lên theo giờ.
+                  Sau khi đặt chỗ thành công, mã QR có hiệu lực trong {{ cfg.booking_expiration_minutes }} phút.
+                } @else {
+                  Sau khi đặt chỗ thành công, hệ thống sẽ cấp mã QR.
+                  Bạn cần xuất trình mã QR tại cổng trong thời hạn được quy định.
+                }
               </span>
 
             </div>
@@ -640,6 +656,7 @@ import {
           </aside>
 
         </div>
+        }
 
       </main>
 
@@ -664,6 +681,58 @@ import {
 
     .booking-realtime button {
       margin-left: auto;
+    }
+
+    .active-booking-card {
+      margin-top: 12px;
+      border-color: #99f6e4;
+      background: #f0fdfa;
+    }
+
+    .active-booking-meta {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin: 20px 0;
+      padding: 16px;
+      border-radius: 10px;
+      background: #ffffff;
+      border: 1px solid #ccfbf1;
+    }
+
+    .active-booking-meta span {
+      display: block;
+      font-size: 12px;
+      color: #64748b;
+      margin-bottom: 4px;
+    }
+
+    .active-booking-meta strong {
+      font-size: 14px;
+      color: #172b3a;
+    }
+
+    .active-booking-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .history-link-btn {
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    @media (max-width: 640px) {
+      .active-booking-meta {
+        grid-template-columns: 1fr;
+      }
     }
 
     .realtime-status {
@@ -892,6 +961,8 @@ export class BookingComponent implements OnInit {
 
   private readonly auth = inject(AuthService);
 
+  readonly configService = inject(ConfigService);
+
   private readonly slotService = inject(SlotService);
 
   readonly websocketService = inject(WebsocketService);
@@ -934,6 +1005,8 @@ export class BookingComponent implements OnInit {
   readonly selectionMessage = signal('');
 
   readonly bookingUncertain = signal(false);
+
+  readonly activeBooking = signal<BookingResponse | null>(null);
 
   readonly lastUpdated =
     signal<string | null>(null);
@@ -1023,6 +1096,12 @@ export class BookingComponent implements OnInit {
 
     }
 
+    this.configService.loadConfig()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe();
+
+    this.checkActiveBooking();
+
     this.readInitialSlot();
 
     this.setupRefreshPipeline();
@@ -1033,6 +1112,51 @@ export class BookingComponent implements OnInit {
 
     this.loadSlots();
 
+  }
+
+  private checkActiveBooking(): void {
+    this.bookingService
+      .getMyBookings()
+      .pipe(timeout(15000), takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: bookings => {
+          const active = bookings.find(item => {
+            if (item.status === 'CANCELLED' || item.status === 'EXPIRED') {
+              return false;
+            }
+            if (
+              item.session_status === 'EXITED' ||
+              item.session_status === 'CANCELLED'
+            ) {
+              return false;
+            }
+            return (
+              item.status === 'PENDING' ||
+              item.status === 'VERIFIED' ||
+              item.status === 'CHECKED_IN'
+            );
+          });
+          this.activeBooking.set(active ?? null);
+        },
+        error: () => {
+          // Nếu lỗi tải /bookings/me, vẫn giữ form cho khách dùng.
+        }
+      });
+  }
+
+  openActiveBooking(booking: BookingResponse): void {
+    this.router.navigate(['/booking/confirmation'], {
+      queryParams: { bookingId: booking.id },
+      state: { booking }
+    });
+  }
+
+  getActiveStatusLabel(booking: BookingResponse): string {
+    if (booking.session_status === 'PARKING') return 'Đang gửi xe';
+    if (booking.session_status === 'PAYMENT_PENDING') return 'Chờ thanh toán';
+    if (booking.status === 'VERIFIED') return 'Đã cấp thẻ RFID';
+    if (booking.status === 'CHECKED_IN') return 'Đã vào bãi';
+    return 'Đang giữ chỗ (chờ quét QR)';
   }
 
   // ==========================
@@ -1656,7 +1780,7 @@ export class BookingComponent implements OnInit {
 
     }
 
-    const licensePlate = this.plate.trim();
+    const licensePlate = this.plate.trim().toUpperCase();
 
     if (licensePlate.length > 20) {
 
@@ -1668,6 +1792,18 @@ export class BookingComponent implements OnInit {
 
       return;
 
+    }
+
+    if (
+      licensePlate &&
+      !/^[0-9]{2}[A-Z]{1,2}[0-9]?[\s.-]?[0-9]{3,5}(?:\.[0-9]{2})?$/.test(
+        licensePlate
+      )
+    ) {
+      this.error.set(
+        'Biển số xe không đúng định dạng (ví dụ: 30A-123.45 hoặc 29B1-12345).'
+      );
+      return;
     }
 
     this.error.set('');
@@ -1870,31 +2006,7 @@ export class BookingComponent implements OnInit {
   }
 
   formatDate(value?: string | null): string {
-
-    if (!value) return '—';
-
-    const normalized =
-
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
-
-        ? value
-
-        : value + 'Z';
-
-    const date = new Date(normalized);
-
-    if (Number.isNaN(date.getTime())) {
-
-      return '—';
-
-    }
-
-    return date.toLocaleString('vi-VN', {
-
-      timeZone: 'Asia/Ho_Chi_Minh'
-
-    });
-
+    return formatVnDate(value, true);
   }
 
   // ==========================
@@ -1902,35 +2014,40 @@ export class BookingComponent implements OnInit {
   // ==========================
 
   private getErrorMessage(
-    err: any,
+    err: unknown,
     fallback: string
   ): string {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
-    if (err?.status === 0) {
+    if (httpErr?.status === 0) {
 
       return 'Không thể kết nối Backend.';
 
     }
 
-    if (err?.name === 'TimeoutError') {
+    if (httpErr?.name === 'TimeoutError') {
 
       return 'Backend phản hồi quá thời gian chờ.';
 
     }
 
-    if (err?.status === 401) {
+    if (httpErr?.status === 401) {
 
       return 'Phiên đăng nhập không hợp lệ.';
 
     }
 
-    if (err?.status === 403) {
+    if (httpErr?.status === 403) {
 
       return 'Bạn không có quyền thực hiện thao tác này.';
 
     }
 
-    const detail = err?.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
 
@@ -1940,15 +2057,13 @@ export class BookingComponent implements OnInit {
 
     if (Array.isArray(detail)) {
 
-      return detail.map(
-
-        item => item.msg || 'Dữ liệu không hợp lệ'
-
-      ).join('; ');
+      return detail
+        .map((item: { msg?: string }) => item.msg || 'Dữ liệu không hợp lệ')
+        .join('; ');
 
     }
 
-    if (err?.status === 409) {
+    if (httpErr?.status === 409) {
 
       return 'Không thể đặt chỗ do xung đột trạng thái. ' +
 

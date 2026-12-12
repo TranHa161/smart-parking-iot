@@ -14,7 +14,7 @@ import { ConfirmationComponent } from './pages/confirmation/confirmation.compone
 import { AccountComponent } from './pages/customer/account/account.component';
 
 //admin
-import { adminGuard, authGuard, customerGuard, staffGuard } from './guards/auth-guard';
+import { adminGuard, customerGuard, staffGuard } from './guards/auth-guard';
 
 
 export const routes: Routes = [
@@ -85,6 +85,11 @@ export const routes: Routes = [
         path: 'iot',
         loadComponent: () => import('./pages/admin/iot/iot.component').then(m => m.IotComponent),
         canActivate: [staffGuard]
+      },
+      {
+        path: 'account',
+        loadComponent: () => import('./pages/customer/account/account.component').then(m => m.AccountComponent),
+        canActivate: [staffGuard]
       }
     ]
   },
@@ -116,7 +121,7 @@ export const routes: Routes = [
       {
         path: 'account',
         component: AccountComponent,
-        canActivate: [authGuard]
+        canActivate: [customerGuard]
       }
     ]
   },

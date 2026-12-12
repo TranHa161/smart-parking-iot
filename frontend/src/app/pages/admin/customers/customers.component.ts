@@ -1,6 +1,8 @@
 
 import { Component, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ConfirmDialogModule } from 'primeng/confirmdialog';
+import { ConfirmationService } from 'primeng/api';
 
 import {
   AuthService,
@@ -13,7 +15,8 @@ import { UserRole } from '../../../models/parking.models';
 @Component({
   selector: 'app-admin-customers',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, ConfirmDialogModule],
+  providers: [ConfirmationService],
 
   template: `
     <div class="customers-page">
@@ -77,11 +80,11 @@ import { UserRole } from '../../../models/parking.models';
       </div>
 
       @if (errorMessage()) {
-        <p class="form-message">{{ errorMessage() }}</p>
+        <p class="form-message" role="alert">{{ errorMessage() }}</p>
       }
 
       @if (successMessage()) {
-        <p class="success-message">{{ successMessage() }}</p>
+        <p class="success-message" role="status">{{ successMessage() }}</p>
       }
 
       @if (loading()) {
@@ -332,6 +335,8 @@ import { UserRole } from '../../../models/parking.models';
           </div>
         </div>
       }
+
+      <p-confirmdialog />
 
     </div>
   `,
@@ -657,7 +662,10 @@ export class CustomersComponent implements OnInit {
 
   newGuard: CreateGuardRequest = this.emptyGuard();
 
-  constructor(private authService: AuthService) {}
+  constructor(
+    private authService: AuthService,
+    private confirmationService: ConfirmationService
+  ) {}
 
   ngOnInit(): void {
     this.loadUsers();
@@ -837,10 +845,19 @@ export class CustomersComponent implements OnInit {
 
     const action = newStatus ? 'mở khóa' : 'khóa';
 
-    if (!window.confirm(
-      `Bạn có muốn ${action} tài khoản ${user.email}?`
-    )) return;
+    this.confirmationService.confirm({
+      header: `Xác nhận ${action} tài khoản`,
+      message: `Bạn có muốn ${action} tài khoản ${user.email}?`,
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: newStatus ? 'Mở khóa' : 'Khóa tài khoản',
+      rejectLabel: 'Hủy',
+      accept: () => {
+        this.executeToggleUserStatus(user, newStatus);
+      }
+    });
+  }
 
+  private executeToggleUserStatus(user: User, newStatus: boolean): void {
     this.saving.set(true);
     this.errorMessage.set('');
     this.successMessage.set('');
@@ -952,10 +969,19 @@ export class CustomersComponent implements OnInit {
 
     if (this.saving() || user.role === 'admin') return;
 
-    if (!window.confirm(
-      `Thu hồi quyền truy cập của ${user.email}?`
-    )) return;
+    this.confirmationService.confirm({
+      header: 'Xác nhận thu hồi quyền truy cập',
+      message: `Thu hồi quyền truy cập của ${user.email}? Tài khoản sẽ không thể đăng nhập lại.`,
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Thu hồi',
+      rejectLabel: 'Hủy',
+      accept: () => {
+        this.executeRevokeUser(user);
+      }
+    });
+  }
 
+  private executeRevokeUser(user: User): void {
     this.saving.set(true);
     this.errorMessage.set('');
     this.successMessage.set('');
@@ -1006,30 +1032,36 @@ export class CustomersComponent implements OnInit {
   }
 
   private getErrorMessage(
-    err: any,
+    err: unknown,
     fallback: string
   ): string {
+    const httpErr = err as {
+      status?: number;
+      error?: { detail?: unknown };
+    };
 
-    if (err.status === 0) {
+    if (httpErr?.status === 0) {
       return 'Không thể kết nối đến Backend.';
     }
 
-    if (err.status === 401) {
+    if (httpErr?.status === 401) {
       return 'Phiên đăng nhập đã hết hạn.';
     }
 
-    if (err.status === 403) {
+    if (httpErr?.status === 403) {
       return 'Bạn không có quyền thực hiện thao tác này.';
     }
 
-    const detail = err.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
       return detail;
     }
 
     if (Array.isArray(detail)) {
-      return detail.map(item => item.msg).join('; ');
+      return detail
+        .map((item: { msg?: string }) => item.msg || 'Dữ liệu không hợp lệ')
+        .join('; ');
     }
 
     return fallback;

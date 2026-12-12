@@ -1,12 +1,13 @@
 import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { InputTextModule } from 'primeng/inputtext';
 import { PasswordModule } from 'primeng/password';
 import { ButtonModule } from 'primeng/button';
 
 import { AuthService } from '../../services/auth.service';
+import { UserRole } from '../../models/parking.models';
 
 @Component({
   selector: 'app-login',
@@ -53,34 +54,58 @@ import { AuthService } from '../../services/auth.service';
             [loading]="loading"
             [disabled]="loading || !email.trim() || !password"
           ></p-button>
-          <p class="error-text" *ngIf="error">{{ error }}</p>
-          <div class="auth-bottom">Chưa có tài khoản? <a routerLink="/register"><b>Tạo tài khoản</b></a></div>
+          <p class="error-text" *ngIf="error" role="alert">{{ error }}</p>
+          <div class="auth-bottom">Chưa có tài khoản? <a routerLink="/register" [queryParams]="returnUrl ? { returnUrl } : {}"><b>Tạo tài khoản</b></a></div>
         </form>
       </main>
     </div>
   `
 })
-
 export class LoginComponent {
-
   email = '';
   password = '';
   error = '';
   loading = false;
+  returnUrl = '';
 
   constructor(
     private auth: AuthService,
-    private router: Router
-  ) {}
+    private router: Router,
+    private route: ActivatedRoute
+  ) {
+    const raw = this.route.snapshot.queryParamMap.get('returnUrl') || '';
+    this.returnUrl = this.isSafeRelativeUrl(raw) ? raw : '';
+  }
+
+  private isSafeRelativeUrl(url: string): boolean {
+    return url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/login');
+  }
+
+  private canUseReturnUrl(role: UserRole, url: string): boolean {
+    if (!url) return false;
+    if (role === 'user') {
+      return !url.startsWith('/admin');
+    }
+    if (role === 'guard') {
+      return (
+        url.startsWith('/admin/check-in') ||
+        url.startsWith('/admin/parking-sessions') ||
+        url.startsWith('/admin/payments') ||
+        url.startsWith('/admin/iot') ||
+        url.startsWith('/admin/account')
+      );
+    }
+    if (role === 'admin') {
+      return url.startsWith('/admin');
+    }
+    return false;
+  }
 
   submit(): void {
-
-    // Ngăn gửi nhiều request cùng lúc
     if (this.loading) return;
 
     this.error = '';
 
-    // Kiểm tra dữ liệu đầu vào
     if (!this.email.trim() || !this.password) {
       this.error = 'Vui lòng nhập email và mật khẩu.';
       return;
@@ -88,26 +113,25 @@ export class LoginComponent {
 
     this.loading = true;
 
-    // Gọi API đăng nhập
     this.auth.login(
       this.email.trim(),
       this.password
     ).subscribe({
-
       next: response => {
-
         this.loading = false;
 
-        // Kiểm tra trạng thái tài khoản
         if (!response.user.is_active) {
           this.auth.logout();
           this.error = 'Tài khoản của bạn đã bị khóa.';
           return;
         }
 
-        // Điều hướng theo vai trò
-        switch (response.user.role) {
+        if (this.canUseReturnUrl(response.user.role, this.returnUrl)) {
+          this.router.navigateByUrl(this.returnUrl);
+          return;
+        }
 
+        switch (response.user.role) {
           case 'admin':
             this.router.navigateByUrl('/admin/dashboard');
             break;
@@ -126,22 +150,20 @@ export class LoginComponent {
         }
       },
 
-      error: err => {
-
+      error: (err: unknown) => {
         this.loading = false;
+        const httpErr = err as { status?: number; error?: { detail?: unknown } };
 
-        if (err.status === 0) {
+        if (httpErr?.status === 0) {
           this.error = 'Không thể kết nối đến máy chủ.';
           return;
         }
 
-        const detail = err.error?.detail;
-
+        const detail = httpErr?.error?.detail;
         this.error = typeof detail === 'string'
           ? detail
           : 'Đăng nhập thất bại. Vui lòng kiểm tra thông tin.';
       }
-
     });
   }
 }

@@ -1,4 +1,3 @@
-
 import {
   Component,
   OnInit,
@@ -7,26 +6,23 @@ import {
 } from '@angular/core';
 
 import {
+  Router,
   RouterLink,
   RouterLinkActive,
   RouterOutlet
 } from '@angular/router';
 
-import {
-  WebsocketService
-} from '../../services/websocket.service';
+import { AuthService } from '../../services/auth.service';
+import { WebsocketService } from '../../services/websocket.service';
 
 @Component({
   selector: 'app-customer-layout',
-
   standalone: true,
-
   imports: [
     RouterOutlet,
     RouterLink,
     RouterLinkActive
   ],
-
   template: `
     <div class="customer-layout">
 
@@ -34,17 +30,17 @@ import {
 
         <!-- BRAND -->
 
-        <div class="sidebar-brand">
+        <a class="sidebar-brand" routerLink="/home">
 
           <div class="brand-logo">P</div>
 
-          <span>Parking Smart</span>
+          <span>ParkSmart</span>
 
-        </div>
+        </a>
 
         <!-- NAVIGATION -->
 
-        <nav class="sidebar-nav">
+        <nav class="sidebar-nav" aria-label="Điều hướng khách hàng">
 
           <a
             routerLink="/home"
@@ -63,23 +59,54 @@ import {
             <span>Đặt chỗ</span>
           </a>
 
-          <a
-            routerLink="/history"
-            routerLinkActive="active"
-          >
-            <i class="pi pi-history"></i>
-            <span>Lịch sử gửi xe</span>
-          </a>
+          @if (isLoggedIn) {
+            <a
+              routerLink="/history"
+              routerLinkActive="active"
+            >
+              <i class="pi pi-history"></i>
+              <span>Lịch sử gửi xe</span>
+            </a>
 
-          <a
-            routerLink="/account"
-            routerLinkActive="active"
-          >
-            <i class="pi pi-user"></i>
-            <span>Tài khoản</span>
-          </a>
+            <a
+              routerLink="/account"
+              routerLinkActive="active"
+            >
+              <i class="pi pi-user"></i>
+              <span>Tài khoản</span>
+            </a>
+          }
 
         </nav>
+
+        <!-- AUTH ACTION -->
+
+        <div class="sidebar-auth">
+          @if (isLoggedIn) {
+            <div class="auth-user-pill">
+              <i class="pi pi-user"></i>
+              <span>{{ currentUserName }}</span>
+            </div>
+            <button
+              type="button"
+              class="auth-action-btn logout"
+              aria-label="Đăng xuất"
+              (click)="logout()"
+            >
+              <i class="pi pi-sign-out"></i>
+              <span>Đăng xuất</span>
+            </button>
+          } @else {
+            <a
+              class="auth-action-btn login"
+              routerLink="/login"
+              aria-label="Đăng nhập"
+            >
+              <i class="pi pi-sign-in"></i>
+              <span>Đăng nhập</span>
+            </a>
+          }
+        </div>
 
         <!-- REALTIME STATUS -->
 
@@ -100,16 +127,13 @@ import {
 
             <span
               class="realtime-dot"
-
               [class.connected]="
                 websocketService.status() === 'CONNECTED'
               "
-
               [class.connecting]="
                 websocketService.status() === 'CONNECTING' ||
                 websocketService.status() === 'RECONNECTING'
               "
-
               [class.disconnected]="
                 websocketService.status() === 'DISCONNECTED' ||
                 websocketService.status() === 'UNAUTHORIZED'
@@ -125,33 +149,23 @@ import {
             @switch (websocketService.status()) {
 
               @case ('CONNECTED') {
-
                 Đang nhận thông tin bãi xe theo thời gian thực.
-
               }
 
               @case ('CONNECTING') {
-
                 Đang thiết lập kết nối với hệ thống.
-
               }
 
               @case ('RECONNECTING') {
-
                 Hệ thống đang thử kết nối lại.
-
               }
 
               @case ('UNAUTHORIZED') {
-
                 Không thể thiết lập kết nối Realtime.
-
               }
 
               @default {
-
                 Thông tin bãi xe có thể chưa được cập nhật.
-
               }
 
             }
@@ -197,11 +211,8 @@ import {
             <i class="pi pi-info-circle"></i>
 
             <span>
-
               Kết nối Realtime chưa sẵn sàng.
-              Vui lòng kiểm tra tình trạng chỗ trống
-              trước khi đặt chỗ.
-
+              Vui lòng kiểm tra tình trạng chỗ trống trước khi đặt chỗ.
             </span>
 
           </div>
@@ -214,80 +225,52 @@ import {
 
     </div>
   `,
-
   styleUrl: './customer-layout.component.css'
-
 })
-export class CustomerLayoutComponent
-  implements OnInit, OnDestroy {
+export class CustomerLayoutComponent implements OnInit, OnDestroy {
 
-  // ==========================
-  // DEPENDENCY INJECTION
-  // ==========================
-
-  readonly websocketService =
-    inject(WebsocketService);
-
-  // ==========================
-  // INITIALIZATION
-  // ==========================
+  readonly websocketService = inject(WebsocketService);
+  private readonly authService = inject(AuthService);
+  private readonly router = inject(Router);
 
   ngOnInit(): void {
-
     this.websocketService.connectPublic();
-
   }
 
-  // ==========================
-  // REALTIME STATUS
-  // ==========================
+  get isLoggedIn(): boolean {
+    const user = this.authService.getCurrentUser();
+    return this.authService.isLoggedIn() && !!user && user.is_active !== false;
+  }
+
+  get currentUserName(): string {
+    return this.authService.getCurrentUser()?.name || 'Khách hàng';
+  }
 
   get realtimeLabel(): string {
-
     switch (this.websocketService.status()) {
-
       case 'CONNECTED':
-
         return 'Đã kết nối';
-
       case 'CONNECTING':
-
         return 'Đang kết nối';
-
       case 'RECONNECTING':
-
         return 'Đang kết nối lại';
-
       case 'UNAUTHORIZED':
-
         return 'Kết nối không hợp lệ';
-
       default:
-
         return 'Mất kết nối';
-
     }
-
   }
-
-  // ==========================
-  // MANUAL RECONNECT
-  // ==========================
 
   reconnect(): void {
-
     this.websocketService.connectPublic();
-
   }
 
-  // ==========================
-  // CLEANUP
-  // ==========================
+  logout(): void {
+    this.authService.logout();
+    this.router.navigateByUrl('/home');
+  }
 
   ngOnDestroy(): void {
-
     this.websocketService.disconnect();
-
   }
-
 }

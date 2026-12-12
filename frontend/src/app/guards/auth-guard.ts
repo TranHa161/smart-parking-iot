@@ -1,4 +1,3 @@
-
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 
@@ -7,27 +6,37 @@ import { catchError, map, of } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { UserRole } from '../models/parking.models';
 
+function buildLoginRedirect(router: Router, targetUrl: string) {
+  const cleanUrl = targetUrl && targetUrl !== '/' && !targetUrl.startsWith('/login') && !targetUrl.startsWith('/register')
+    ? targetUrl
+    : null;
+
+  return cleanUrl
+    ? router.createUrlTree(['/login'], { queryParams: { returnUrl: cleanUrl } })
+    : router.createUrlTree(['/login']);
+}
+
 export function roleGuard(
   ...allowedRoles: UserRole[]
 ): CanActivateFn {
 
-  return () => {
+  return (_route, state) => {
 
     const auth = inject(AuthService);
     const router = inject(Router);
 
     if (!auth.getToken()) {
-      return router.createUrlTree(['/login']);
+      return buildLoginRedirect(router, state.url);
     }
 
-    return auth.getMe().pipe(
+    return auth.verifySession().pipe(
 
       map(user => {
 
         if (!user.is_active) {
           auth.logout();
 
-          return router.createUrlTree(['/login']);
+          return buildLoginRedirect(router, state.url);
         }
 
         if (allowedRoles.includes(user.role)) {
@@ -47,17 +56,18 @@ export function roleGuard(
         }
       }),
 
-      catchError(err => {
+      catchError((err: { status?: number }) => {
 
-        if (err.status === 401 || err.status === 403) {
+        if (err?.status === 401 || err?.status === 403) {
           auth.logout();
 
-          return of(
-            router.createUrlTree(['/login'])
-          );
+          return of(buildLoginRedirect(router, state.url));
         }
 
-        // Backend không khả dụng: không cho truy cập route.
+        // Lỗi mạng / server tạm ngắt: thông báo rõ thay vì chặn im lặng
+        auth.connectionError.set(
+          'Không kết nối được máy chủ để xác thực phiên. Vui lòng kiểm tra kết nối mạng và thử lại.'
+        );
         return of(false);
       })
 

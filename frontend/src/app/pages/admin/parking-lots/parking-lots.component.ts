@@ -9,7 +9,9 @@ import {
 } from '../../../models/parking.models';
 
 import { SlotService } from '../../../services/slot.service';
+import { ConfigService } from '../../../services/config.service';
 import { WebsocketService } from '../../../services/websocket.service';
+import { formatVnDate } from '../../../shared/date.util';
 
 @Component({
   selector: 'app-admin-parking-lots',
@@ -77,13 +79,13 @@ import { WebsocketService } from '../../../services/websocket.service';
       </div>
 
       @if (errorMessage()) {
-        <p class="error-message">
+        <p class="error-message" role="alert">
           {{ errorMessage() }}
         </p>
       }
 
       @if (successMessage()) {
-        <p class="success-message">
+        <p class="success-message" role="status">
           {{ successMessage() }}
         </p>
       }
@@ -98,6 +100,7 @@ import { WebsocketService } from '../../../services/websocket.service';
             <thead>
               <tr>
                 <th>ID</th>
+                <th>Vị trí mạch</th>
                 <th>Mã slot</th>
                 <th>Cảm biến</th>
                 <th>Trạng thái</th>
@@ -111,6 +114,7 @@ import { WebsocketService } from '../../../services/websocket.service';
               @for (slot of filteredSlots; track slot.id) {
                 <tr>
                   <td>{{ slot.id }}</td>
+                  <td>{{ slot.hw_index != null ? 'HW #' + slot.hw_index : '—' }}</td>
                   <td>{{ slot.code }}</td>
                   <td>{{ slot.sensor_id || 'Chưa gán' }}</td>
 
@@ -125,7 +129,13 @@ import { WebsocketService } from '../../../services/websocket.service';
                     </span>
                   </td>
 
-                  <td>{{ slot.distance_cm }} cm</td>
+                  <td>
+                    @if (slot.distance_measured === false) {
+                      — <small class="unmeasured-note">(chưa có số đo)</small>
+                    } @else {
+                      {{ slot.distance_cm }} cm
+                    }
+                  </td>
                   <td>{{ formatDate(slot.updated_at) }}</td>
 
                   <td>
@@ -142,7 +152,7 @@ import { WebsocketService } from '../../../services/websocket.service';
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="7" class="empty-message">
+                  <td colspan="8" class="empty-message">
                     Không tìm thấy vị trí đỗ xe.
                   </td>
                 </tr>
@@ -203,8 +213,9 @@ import { WebsocketService } from '../../../services/websocket.service';
               } @else {
 
                 <div class="form-field">
-                  <label>Mã slot</label>
+                  <label for="slot-code">Mã slot *</label>
                   <input
+                    id="slot-code"
                     name="code"
                     [(ngModel)]="formData.code"
                     placeholder="Ví dụ: A01"
@@ -214,8 +225,28 @@ import { WebsocketService } from '../../../services/websocket.service';
                 </div>
 
                 <div class="form-field">
-                  <label>Mã cảm biến</label>
+                  <label for="slot-hw-index">
+                    Chỉ số phần cứng (hw_index: 1..{{ maxHardwareSlots }}) *
+                  </label>
+                  <select
+                    id="slot-hw-index"
+                    name="hw_index"
+                    [(ngModel)]="formData.hw_index"
+                    [disabled]="saving()"
+                    required
+                  >
+                    @for (idx of hardwareIndexOptions; track idx) {
+                      <option [ngValue]="idx">
+                        Vị trí phần cứng #{{ idx }}
+                      </option>
+                    }
+                  </select>
+                </div>
+
+                <div class="form-field">
+                  <label for="slot-sensor">Mã cảm biến</label>
                   <input
+                    id="slot-sensor"
                     name="sensor_id"
                     [(ngModel)]="formData.sensor_id"
                     [disabled]="saving()"
@@ -554,6 +585,11 @@ import { WebsocketService } from '../../../services/websocket.service';
       line-height: 1.5;
     }
 
+    .unmeasured-note {
+      color: #64748b;
+      font-size: 11px;
+    }
+
     button:disabled {
       opacity: .6;
       cursor: not-allowed;
@@ -591,6 +627,7 @@ export class ParkingLotsComponent implements OnInit {
 
   formData: SlotCreateRequest = {
     code: '',
+    hw_index: 1,
     sensor_id: ''
   };
 
@@ -598,14 +635,29 @@ export class ParkingLotsComponent implements OnInit {
 
   constructor(
     private slotService: SlotService,
+    private configService: ConfigService,
     private websocketService: WebsocketService
   ) {}
+
+  get maxHardwareSlots(): number {
+    return Math.max(1, this.configService.config()?.slot_count ?? 3);
+  }
+
+  get hardwareIndexOptions(): number[] {
+    return Array.from(
+      { length: this.maxHardwareSlots },
+      (_, index) => index + 1
+    );
+  }
 
   // ==========================
   // LIFECYCLE
   // ==========================
 
   ngOnInit(): void {
+    this.configService.loadConfig()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe();
     this.loadSlots();
     this.setupRealtimeListeners();
   }
@@ -691,8 +743,17 @@ export class ParkingLotsComponent implements OnInit {
   openAddForm(): void {
     this.editingSlot = null;
 
+    const usedIndexes = new Set(
+      this.slots()
+        .map(s => s.hw_index)
+        .filter((v): v is number => typeof v === 'number')
+    );
+    const nextAvailableIndex =
+      this.hardwareIndexOptions.find(idx => !usedIndexes.has(idx)) ?? 1;
+
     this.formData = {
       code: '',
+      hw_index: nextAvailableIndex,
       sensor_id: ''
     };
 
@@ -745,8 +806,17 @@ export class ParkingLotsComponent implements OnInit {
       return;
     }
 
+    const hwIndex = Number(this.formData.hw_index);
+    if (!Number.isInteger(hwIndex) || hwIndex < 1 || hwIndex > this.maxHardwareSlots) {
+      this.formMessage.set(
+        `Chỉ số phần cứng phải nằm trong khoảng 1..${this.maxHardwareSlots}.`
+      );
+      return;
+    }
+
     const payload: SlotCreateRequest = {
       code: code,
+      hw_index: hwIndex,
       sensor_id: this.formData.sensor_id?.trim() || null
     };
 
@@ -834,36 +904,40 @@ export class ParkingLotsComponent implements OnInit {
 
   formatDate(value?: string | null): string {
     if (!value) return 'Chưa cập nhật';
-
-    return new Date(value).toLocaleString('vi-VN', {
-      timeZone: 'Asia/Ho_Chi_Minh'
-    });
+    return formatVnDate(value, true);
   }
 
   private getErrorMessage(
-    err: any,
+    err: unknown,
     fallback: string
   ): string {
-    if (err.status === 0) {
+    const httpErr = err as {
+      status?: number;
+      error?: { detail?: unknown };
+    };
+
+    if (httpErr?.status === 0) {
       return 'Không thể kết nối đến Backend.';
     }
 
-    if (err.status === 401) {
+    if (httpErr?.status === 401) {
       return 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.';
     }
 
-    if (err.status === 403) {
+    if (httpErr?.status === 403) {
       return 'Bạn không có quyền thực hiện thao tác này.';
     }
 
-    const detail = err.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
       return detail;
     }
 
     if (Array.isArray(detail)) {
-      return detail.map(item => item.msg).join('; ');
+      return detail
+        .map((item: { msg?: string }) => item.msg || 'Dữ liệu không hợp lệ')
+        .join('; ');
     }
 
     return fallback;

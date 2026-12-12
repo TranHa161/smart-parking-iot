@@ -64,15 +64,18 @@ export type UserRole =
 
 export interface ParkingSlot {
   id: number;
+  hw_index?: number;
   code: string;
   status: SlotStatus;
   sensor_id?: string | null;
   distance_cm: number;
+  distance_measured?: boolean;
   updated_at?: string | null;
 }
 
 export interface SlotCreateRequest {
   code: string;
+  hw_index: number;
   sensor_id?: string | null;
 }
 
@@ -121,4 +124,41 @@ export interface BookingVerifyResponse {
   slot_id: number;
   session_id: number;
   message: string;
+}
+
+export interface AdminBookingItem {
+  id: number;
+  user_id?: number | null;
+  user_name?: string | null;
+  phone_number: string;
+  slot_id: number;
+  slot_code?: string | null;
+  license_plate?: string | null;
+  status: BookingStatus;
+  session_status?: SessionStatus | null;
+  total_fee?: number | null;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface AdminBookingListResponse {
+  total: number;
+  items: AdminBookingItem[];
+}
+
+export interface AdminBookingQuery {
+  status?: BookingStatus | '';
+  from?: string;
+  to?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PublicConfig {
+  hourly_rate: number;
+  booking_expiration_minutes: number;
+  entry_authorization_minutes: number;
+  slot_count: number;
+  exit_reopen_window_minutes: number;
 }

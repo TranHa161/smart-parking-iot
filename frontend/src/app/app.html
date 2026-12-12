@@ -1,1 +1,13 @@
+@if (authService?.connectionError(); as errorMsg) {
+  <div class="global-connection-banner" role="alert">
+    <span>{{ errorMsg }}</span>
+    <button
+      type="button"
+      aria-label="Đóng thông báo lỗi kết nối"
+      (click)="authService?.connectionError?.set(null)"
+    >
+      Đóng
+    </button>
+  </div>
+}
 <router-outlet />

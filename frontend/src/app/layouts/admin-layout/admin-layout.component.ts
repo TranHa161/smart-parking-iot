@@ -63,7 +63,7 @@ interface MenuItem {
           <div>
 
             <div class="brand-name">
-              Parking Smart
+              ParkSmart
             </div>
 
             <div class="brand-subtitle">
@@ -143,7 +143,7 @@ interface MenuItem {
 
           <div class="breadcrumb">
 
-            Parking Smart /
+            ParkSmart /
             {{ isAdmin ? 'Administration' : 'Operations' }}
 
           </div>
@@ -311,6 +311,13 @@ export class AdminLayoutComponent
       label: 'Giám sát IoT',
       icon: 'pi pi-microchip',
       route: '/admin/iot',
+      roles: ['admin', 'guard']
+    },
+
+    {
+      label: 'Tài khoản',
+      icon: 'pi pi-user',
+      route: '/admin/account',
       roles: ['admin', 'guard']
     }
 

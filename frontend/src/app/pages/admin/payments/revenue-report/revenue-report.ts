@@ -661,28 +661,32 @@ export class RevenueReportComponent implements OnInit {
 
   private appendError(
     section: string,
-    err: any
+    err: unknown
   ): void {
+    const httpErr = err as {
+      status?: number;
+      error?: { detail?: unknown };
+    };
 
     let message = 'Không tải được dữ liệu.';
 
-    if (err.status === 0) {
+    if (httpErr?.status === 0) {
 
       message = 'Không thể kết nối Backend.';
 
-    } else if (err.status === 401) {
+    } else if (httpErr?.status === 401) {
 
       message = 'Phiên đăng nhập không hợp lệ.';
 
-    } else if (err.status === 403) {
+    } else if (httpErr?.status === 403) {
 
       message = 'Bạn không có quyền xem báo cáo.';
 
     } else if (
-      typeof err.error?.detail === 'string'
+      typeof httpErr?.error?.detail === 'string'
     ) {
 
-      message = err.error.detail;
+      message = httpErr.error.detail;
     }
 
     this.errorMessage.update(current =>

@@ -30,6 +30,7 @@ export type WebSocketStatus =
 
 export type WebSocketEventType =
   | 'SLOT_UPDATED'
+  | 'SLOT_DISTANCE'
   | 'BOOKING_EXPIRED'
   | 'BOOKING_CANCELLED'
   | 'BOOKING_VERIFIED'
@@ -49,9 +50,19 @@ export type WebSocketEventType =
 
 export interface SlotUpdatedData {
   id: number;
+  hw_index?: number;
   code: string;
   status: SlotStatus;
   distance_cm: number;
+  distance_measured?: boolean;
+}
+
+export interface SlotDistanceData {
+  id: number;
+  hw_index?: number;
+  code: string;
+  distance_cm: number;
+  distance_measured: boolean;
 }
 
 export interface BookingEventData {
@@ -77,8 +88,18 @@ export interface GatewayStatusData {
   last_seen: string;
 }
 
+export type RfidScanAction =
+  | 'ISSUE_CANDIDATE'
+  | 'EXIT_REOPEN'
+  | 'GATE_FLOW'
+  | 'BLOCKED'
+  | 'DENIED';
+
 export interface RfidScannedData {
   card_uid: string;
+  card_status?: string;
+  newly_registered?: boolean;
+  action?: RfidScanAction;
 }
 
 export interface GateDeniedData {
@@ -113,6 +134,7 @@ export interface PaymentConfirmedData {
   session_id: number;
   total_fee: number;
   status: SessionStatus;
+  card_released?: boolean;
 }
 
 export interface VehicleExitedData {
@@ -135,6 +157,8 @@ export interface BarrierOverrideData {
 
 export interface WebSocketEventMap {
   SLOT_UPDATED: SlotUpdatedData;
+
+  SLOT_DISTANCE: SlotDistanceData;
 
   BOOKING_EXPIRED: BookingEventData;
 
@@ -169,3 +193,11 @@ export interface WebSocketMessage {
   event: string;
   data: unknown;
 }
+
+export interface WebSocketIssueModeMessage {
+  type: 'ISSUE_MODE';
+  enabled: boolean;
+}
+
+export type WebSocketOutgoingMessage =
+  | WebSocketIssueModeMessage;

@@ -8,7 +8,10 @@ import {
   computed
 } from '@angular/core';
 
+import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
+import { ConfirmDialogModule } from 'primeng/confirmdialog';
+import { ConfirmationService } from 'primeng/api';
 import { QrScannerComponent } from './qr-scanner.component';
 
 import {
@@ -19,6 +22,7 @@ import {
   Subject,
   auditTime,
   filter,
+  interval,
   timeout
 } from 'rxjs';
 
@@ -39,15 +43,26 @@ import {
 
 import {
   GatewayStatus,
+  GateDirection,
   RfidCard,
   ParkingSession
 } from '../../../models/gate.models';
 
+import { RfidScannedData } from '../../../models/websocket.models';
+import { formatVnDate } from '../../../shared/date.util';
+
+interface RfidActivityLog {
+  time: string;
+  cardUid: string;
+  action: string;
+  text: string;
+}
 
 @Component({
   selector: 'app-admin-check-in',
   standalone: true,
-  imports: [FormsModule, QrScannerComponent],
+  imports: [FormsModule, ConfirmDialogModule, QrScannerComponent],
+  providers: [ConfirmationService],
 
   template: `
     <div class="checkin-page">
@@ -111,17 +126,40 @@ import {
 
       @if (websocketService.status() !== 'CONNECTED') {
 
-        <div class="realtime-warning">
-
-          <i class="pi pi-info-circle"></i>
-
-          Realtime chưa kết nối.
-          Dữ liệu có thể chưa được cập nhật.
-          Hãy nhấn Làm mới trước khi cấp thẻ.
-
+        <div class="realtime-warning realtime-banner" role="alert">
+          <div>
+            <i class="pi pi-exclamation-triangle"></i>
+            <strong>Realtime chưa kết nối.</strong>
+            Tính năng tự nhận thẻ RFID khi quẹt tại cổng IN đang tạm ngưng.
+            Hãy kết nối lại hoặc chọn thẻ thủ công bên dưới.
+          </div>
+          <button
+            type="button"
+            class="reconnect-button"
+            (click)="websocketService.reconnect()"
+          >
+            Kết nối lại
+          </button>
         </div>
 
-}
+      }
+
+      @if (issueBanner()) {
+        <div class="issue-success-banner" role="status" aria-live="polite">
+          <div>
+            <i class="pi pi-check-circle"></i>
+            <strong>{{ issueBanner() }}</strong>
+          </div>
+          <button
+            type="button"
+            class="dismiss-banner-btn"
+            aria-label="Đóng thông báo cấp thẻ"
+            (click)="issueBanner.set('')"
+          >
+            <i class="pi pi-times"></i>
+          </button>
+        </div>
+      }
 
 
       <!-- Trạng thái IoT -->
@@ -210,11 +248,47 @@ import {
         <p
           class="message feedback-message"
           [class.error]="isError()"
-          role="status"
+          [attr.role]="isError() ? 'alert' : 'status'"
+          aria-live="polite"
         >
           {{ message() }}
         </p>
       }
+
+      <!-- Trạng thái tự nhận thẻ từ đầu đọc RFID -->
+      <div
+        class="rfid-live-bar"
+        [class.has-card]="!!lastScannedUid()"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="rfid-live-left">
+          <i class="pi pi-id-card"></i>
+          @if (lastScannedUid(); as uid) {
+            <span>
+              Thẻ RFID vừa quẹt:
+              <strong class="rfid-uid-chip">{{ uid }}</strong>
+              — Đã tự động điền sẵn (không cần chọn tay).
+            </span>
+          } @else {
+            <span>
+              <strong>Chế độ tự nhận thẻ RFID đang bật:</strong>
+              Quét QR xong rồi quẹt thẻ (hoặc bật "Chờ quẹt thẻ vãng lai") để tự cấp ngay,
+              hoặc quẹt thẻ trước để tự điền sẵn UID.
+            </span>
+          }
+        </div>
+        @if (lastScannedUid()) {
+          <button
+            type="button"
+            class="clear-uid-btn"
+            aria-label="Xóa thẻ vừa quẹt"
+            (click)="clearScannedCard()"
+          >
+            Đổi thẻ khác
+          </button>
+        }
+      </div>
 
       <div class="checkin-layout">
 
@@ -237,7 +311,7 @@ import {
               type="text"
               [(ngModel)]="qrToken"
               [disabled]="saving()"
-              placeholder="Nhập nội dung mã QR..."
+              placeholder="Nhập hoặc quét mã QR, sau đó quẹt thẻ RFID..."
               autocomplete="off"
             />
 
@@ -246,16 +320,17 @@ import {
           <div class="manual-section">
 
             <label for="booking-card">
-              Thẻ RFID
+              Thẻ RFID (tự điền khi quẹt hoặc chọn thủ công)
             </label>
 
             <select
               id="booking-card"
               class="control-input"
+              [class.auto-filled]="!!selectedBookingCard && selectedBookingCard === lastScannedUid()"
               [(ngModel)]="selectedBookingCard"
               [disabled]="saving()"
             >
-              <option value="">Chọn thẻ RFID</option>
+              <option value="">Tự nhận khi quẹt thẻ / Chọn thủ công</option>
 
               @for (card of availableCards(); track card.id) {
                 <option [value]="card.card_uid">
@@ -307,9 +382,47 @@ import {
 
           <h2>Khách vãng lai</h2>
 
-          <div class="camera-placeholder">
-            <i class="pi pi-car"></i>
-            <span>Khách không đặt chỗ trước</span>
+          <div
+            class="walkin-mode-box"
+            [class.active]="walkInWaitMode()"
+          >
+            <div class="walkin-mode-header">
+              <i class="pi pi-wifi"></i>
+              <strong>
+                {{
+                  walkInWaitMode()
+                    ? 'Đang chờ quẹt thẻ vãng lai tại đầu đọc IN'
+                    : 'Cấp thẻ nhanh bằng đầu đọc RFID'
+                }}
+              </strong>
+            </div>
+
+            <p class="walkin-mode-desc">
+              {{
+                walkInWaitMode()
+                  ? 'Hãy quẹt 1 thẻ trắng/rảnh lên đầu đọc cổng IN. Hệ thống sẽ tự động đăng ký (nếu thẻ mới) và cấp ngay cho khách vãng lai.'
+                  : 'Bật chế độ chờ quẹt thẻ để tự động cấp thẻ ngay khi bảo vệ quẹt thẻ lên đầu đọc cổng IN.'
+              }}
+            </p>
+
+            <button
+              type="button"
+              class="walkin-toggle-btn"
+              [class.active]="walkInWaitMode()"
+              [disabled]="saving() || !slotsReady() || availableSlots().length === 0"
+              (click)="toggleWalkInWaitMode()"
+            >
+              <i
+                class="pi"
+                [class.pi-stop-circle]="walkInWaitMode()"
+                [class.pi-bolt]="!walkInWaitMode()"
+              ></i>
+              {{
+                walkInWaitMode()
+                  ? 'Hủy chờ quẹt thẻ vãng lai'
+                  : 'Chờ quẹt thẻ vãng lai'
+              }}
+            </button>
           </div>
 
           <div class="manual-section">
@@ -341,16 +454,17 @@ import {
           <div class="manual-section">
 
             <label for="walkin-card">
-              Thẻ RFID
+              Thẻ RFID (tự điền khi quẹt hoặc chọn thủ công)
             </label>
 
             <select
               id="walkin-card"
               class="control-input"
+              [class.auto-filled]="!!selectedWalkInCard && selectedWalkInCard === lastScannedUid()"
               [(ngModel)]="selectedWalkInCard"
               [disabled]="saving()"
             >
-              <option value="">Chọn thẻ RFID</option>
+              <option value="">Tự nhận khi quẹt thẻ / Chọn thủ công</option>
 
               @for (card of availableCards(); track card.id) {
                 <option [value]="card.card_uid">
@@ -377,20 +491,103 @@ import {
               {{
                 saving()
                   ? 'Đang xử lý...'
-                  : 'Cấp thẻ vãng lai'
+                  : 'Cấp thẻ vãng lai thủ công'
               }}
             </button>
 
           </div>
 
           <p class="helper-text">
-            Backend sẽ kiểm tra và giữ slot
-            trước khi khách quẹt thẻ IN.
+            Backend sẽ kiểm tra và giữ slot trước khi khách quẹt thẻ lần kế tiếp tại cổng IN để mở barrier.
           </p>
 
         </section>
 
       </div>
+
+      <!-- Mở cổng IN / OUT thủ công (Override Barrier) -->
+      <section class="panel history-section override-panel">
+
+        <div class="override-header">
+          <div>
+            <h2>Mở cổng IN / OUT thủ công (Khẩn cấp)</h2>
+            <p class="helper-text" style="margin-top: 4px;">
+              Dùng khi có xe ưu tiên, mất điện đầu đọc hoặc sự cố barrier. Mọi thao tác đều được ghi nhật ký đối soát.
+            </p>
+          </div>
+        </div>
+
+        <div class="override-form">
+
+          <div class="override-field">
+            <label for="override-gate">Chọn cổng</label>
+            <select
+              id="override-gate"
+              class="control-input"
+              [(ngModel)]="overrideGate"
+              [disabled]="overriding()"
+            >
+              <option value="IN">Cổng VÀO (IN)</option>
+              <option value="OUT">Cổng RA (OUT)</option>
+            </select>
+          </div>
+
+          <div class="override-field override-reason">
+            <label for="override-reason">Lý do mở cổng *</label>
+            <input
+              id="override-reason"
+              type="text"
+              class="control-input"
+              [(ngModel)]="overrideReason"
+              [disabled]="overriding()"
+              maxlength="255"
+              placeholder="VD: Xe ưu tiên / Hỏng đầu đọc RFID / Hỗ trợ khách ra..."
+            />
+          </div>
+
+          <button
+            type="button"
+            class="override-button"
+            [disabled]="overriding() || overrideReason.trim().length < 3"
+            (click)="confirmOverrideBarrier()"
+          >
+            <i class="pi pi-unlock"></i>
+            {{
+              overriding()
+                ? 'Đang gửi lệnh...'
+                : 'Mở cổng ' + overrideGate
+            }}
+          </button>
+
+        </div>
+
+        @if (overrideFeedback()) {
+          <p
+            class="message"
+            [class.error]="overrideFeedbackError()"
+            role="status"
+          >
+            {{ overrideFeedback() }}
+          </p>
+        }
+
+      </section>
+
+      @if (recentRfidLogs().length > 0) {
+        <section class="panel history-section">
+          <h2>Nhật ký quẹt thẻ gần đây tại cổng</h2>
+          <ul class="rfid-log-list">
+            @for (log of recentRfidLogs(); track log.time + log.cardUid) {
+              <li>
+                <span class="rfid-log-time">{{ formatDate(log.time) }}</span>
+                <strong class="rfid-log-uid">{{ log.cardUid }}</strong>
+                <span class="rfid-log-action">[{{ log.action }}]</span>
+                <span>{{ log.text }}</span>
+              </li>
+            }
+          </ul>
+        </section>
+      }
 
       <!-- Đăng ký thẻ -->
       <section class="panel history-section">
@@ -498,6 +695,8 @@ import {
         </div>
 
       </section>
+
+      <p-confirmdialog />
 
     </div>
   `,
@@ -995,6 +1194,244 @@ import {
       margin-bottom: 6px;
     }
 
+    .realtime-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .reconnect-button {
+      padding: 8px 14px;
+      border: 1px solid #d97706;
+      border-radius: 6px;
+      background: white;
+      color: #92400e;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .issue-success-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      border: 1px solid #86efac;
+      border-radius: 8px;
+      background: #f0fdf4;
+      color: #166534;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .issue-success-banner i {
+      margin-right: 8px;
+    }
+
+    .dismiss-banner-btn {
+      border: none;
+      background: transparent;
+      color: #166534;
+      padding: 4px 6px;
+      border-radius: 4px;
+    }
+
+    .walkin-mode-box {
+      margin-top: 16px;
+      padding: 16px;
+      border: 2px dashed #b9c1ca;
+      border-radius: 8px;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .walkin-mode-box.active {
+      border-style: solid;
+      border-color: #28734f;
+      background: #ecfdf3;
+    }
+
+    .walkin-mode-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #263445;
+    }
+
+    .walkin-mode-box.active .walkin-mode-header {
+      color: #166534;
+    }
+
+    .walkin-mode-desc {
+      margin: 0;
+      font-size: 12px;
+      color: #596572;
+      line-height: 1.5;
+    }
+
+    .walkin-toggle-btn {
+      align-self: flex-start;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 40px;
+      padding: 0 16px;
+      border: none;
+      border-radius: 7px;
+      background: #354555;
+      color: white;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .walkin-toggle-btn.active {
+      background: #b42318;
+    }
+
+    .override-panel {
+      border-color: #fed7aa;
+      background: #fffdf9;
+    }
+
+    .override-form {
+      display: grid;
+      grid-template-columns: 180px 1fr auto;
+      gap: 12px;
+      align-items: end;
+      margin-top: 14px;
+    }
+
+    .override-field label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 12px;
+      color: #596572;
+    }
+
+    .override-button {
+      height: 44px;
+      padding: 0 18px;
+      border: none;
+      border-radius: 7px;
+      background: #c2410c;
+      color: white;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .rfid-log-list {
+      list-style: none;
+      margin: 12px 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .rfid-log-list li {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+    }
+
+    .rfid-log-time {
+      color: #64748b;
+    }
+
+    .rfid-log-uid {
+      color: #263445;
+    }
+
+    .rfid-log-action {
+      color: #2563eb;
+      font-weight: 600;
+    }
+
+    .rfid-live-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .rfid-live-bar.has-card {
+      border-color: #34d399;
+      background: #ecfdf5;
+      color: #065f46;
+    }
+
+    .rfid-live-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .rfid-live-left i {
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+
+    .rfid-uid-chip {
+      display: inline-block;
+      padding: 2px 8px;
+      margin: 0 4px;
+      border-radius: 5px;
+      background: #065f46;
+      color: #ffffff;
+      font-family: monospace;
+      font-size: 13px;
+      letter-spacing: 0.5px;
+    }
+
+    .clear-uid-btn {
+      padding: 6px 12px;
+      border: 1px solid #6ee7b7;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #065f46;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .control-input.auto-filled {
+      border-color: #10b981;
+      background: #f0fdf4;
+      font-weight: 600;
+      color: #065f46;
+    }
+
+    @media (max-width: 760px) {
+      .override-form {
+        grid-template-columns: 1fr;
+      }
+    }
+
   `]
 })
 
@@ -1044,6 +1481,20 @@ export class CheckInComponent implements OnInit {
   readonly lastRealtimeUpdate =
     signal<string | null>(null);
 
+  readonly walkInWaitMode = signal(false);
+
+  readonly lastScannedUid = signal('');
+
+  readonly issueBanner = signal('');
+
+  readonly recentRfidLogs = signal<RfidActivityLog[]>([]);
+
+  readonly overriding = signal(false);
+
+  readonly overrideFeedback = signal('');
+
+  readonly overrideFeedbackError = signal(false);
+
   // ==========================
   // FORM DATA
   // ==========================
@@ -1059,6 +1510,10 @@ export class CheckInComponent implements OnInit {
   newCardUid = '';
 
   staffName = '';
+
+  overrideGate: GateDirection = 'IN';
+
+  overrideReason = '';
 
   // ==========================
   // COMPUTED STATE
@@ -1101,6 +1556,7 @@ export class CheckInComponent implements OnInit {
     private bookingService: BookingService,
     private gateService: GateService,
     private slotService: SlotService,
+    private confirmationService: ConfirmationService,
     public websocketService: WebsocketService
   ) {}
 
@@ -1118,8 +1574,46 @@ export class CheckInComponent implements OnInit {
 
     this.setupRealtimeListeners();
 
+    this.setupFallbackRefresh();
+
+    this.sendIssueMode(true);
+
+    this.destroyRef.onDestroy(() => {
+      this.sendIssueMode(false);
+    });
+
     this.loadData();
 
+  }
+
+  private sendIssueMode(enabled: boolean): void {
+    this.websocketService.send({
+      type: 'ISSUE_MODE',
+      enabled
+    });
+  }
+
+  clearScannedCard(): void {
+    const uid = this.lastScannedUid();
+    this.lastScannedUid.set('');
+    if (this.selectedBookingCard === uid) {
+      this.selectedBookingCard = '';
+    }
+    if (this.selectedWalkInCard === uid) {
+      this.selectedWalkInCard = '';
+    }
+  }
+
+  toggleWalkInWaitMode(): void {
+    const nextState = !this.walkInWaitMode();
+    this.walkInWaitMode.set(nextState);
+    if (nextState) {
+      this.showMessage(
+        'Đã bật chế độ chờ quẹt thẻ vãng lai. Quẹt thẻ tại đầu đọc cổng IN để tự cấp.'
+      );
+    } else {
+      this.message.set('');
+    }
   }
 
   // ==========================
@@ -1215,8 +1709,6 @@ export class CheckInComponent implements OnInit {
 
       'GATEWAY_STATUS',
 
-      'RFID_SCANNED',
-
       'BOOKING_VERIFIED',
 
       'BOOKING_EXPIRED',
@@ -1259,8 +1751,25 @@ export class CheckInComponent implements OnInit {
 
       });
 
-    // Đồng bộ lại sau khi mất kết nối
+    this.websocketService.on('RFID_SCANNED')
+      .pipe(
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(event => {
+        this.lastRealtimeUpdate.set(new Date().toISOString());
+        this.handleRfidScanned(event);
+      });
 
+    // Bật lại ISSUE_MODE mỗi khi WS mở kết nối (lần đầu & reconnect)
+    this.websocketService.connected$
+      .pipe(
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(() => {
+        this.sendIssueMode(true);
+      });
+
+    // Đồng bộ lại sau khi mất kết nối
     this.websocketService.reconnected$
       .pipe(
 
@@ -1273,6 +1782,127 @@ export class CheckInComponent implements OnInit {
 
       });
 
+  }
+
+  private setupFallbackRefresh(): void {
+    interval(30000)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        const wsStatus = this.websocketService.status();
+        if (
+          wsStatus !== 'CONNECTED' &&
+          wsStatus !== 'UNAUTHORIZED' &&
+          !this.loading() &&
+          !this.saving()
+        ) {
+          this.requestRefresh();
+        }
+      });
+  }
+
+  private appendRfidLog(
+    cardUid: string,
+    action: string,
+    text: string
+  ): void {
+    const entry: RfidActivityLog = {
+      time: new Date().toISOString(),
+      cardUid,
+      action,
+      text
+    };
+    this.recentRfidLogs.update(logs => [entry, ...logs].slice(0, 8));
+  }
+
+  private handleRfidScanned(event: RfidScannedData): void {
+    const cardUid = (event.card_uid ?? '').trim().toUpperCase();
+    if (!cardUid) {
+      return;
+    }
+
+    const action = event.action ?? 'ISSUE_CANDIDATE';
+
+    if (action === 'BLOCKED') {
+      this.appendRfidLog(cardUid, action, 'Thẻ đã bị khóa');
+      this.showMessage(`Thẻ ${cardUid} đã bị khóa.`, true);
+      return;
+    }
+
+    if (action === 'DENIED') {
+      this.appendRfidLog(cardUid, action, 'Thẻ bị từ chối tại cổng');
+      this.showMessage(`Thẻ ${cardUid} bị từ chối.`, true);
+      return;
+    }
+
+    if (action === 'EXIT_REOPEN') {
+      this.appendRfidLog(
+        cardUid,
+        action,
+        'Mở lại cổng ra trong cửa sổ sau thanh toán'
+      );
+      this.requestRefresh();
+      return;
+    }
+
+    if (action === 'GATE_FLOW') {
+      this.appendRfidLog(cardUid, action, 'Quẹt thẻ vào/ra theo luồng cổng');
+      this.requestRefresh();
+      return;
+    }
+
+    // action === 'ISSUE_CANDIDATE' (hoặc BE cũ không gửi action)
+    if (event.newly_registered) {
+      this.ensureCardInLocalList(cardUid);
+    }
+
+    if (this.saving()) {
+      this.showMessage(
+        `Đã nhận thẻ ${cardUid} trong lúc đang xử lý giao dịch khác. Vui lòng thử lại sau.`,
+        true
+      );
+      return;
+    }
+
+    const pendingQr = this.qrToken.trim();
+    if (pendingQr) {
+      this.appendRfidLog(cardUid, action, 'Tự động gán thẻ cho mã QR đặt trước');
+      this.verifyBooking(cardUid, true);
+      return;
+    }
+
+    if (this.walkInWaitMode()) {
+      this.appendRfidLog(cardUid, action, 'Tự động cấp thẻ cho khách vãng lai');
+      this.createWalkIn(cardUid, true);
+      return;
+    }
+
+    this.ensureCardInLocalList(cardUid);
+    this.lastScannedUid.set(cardUid);
+    this.selectedBookingCard = cardUid;
+    this.selectedWalkInCard = cardUid;
+    this.appendRfidLog(cardUid, action, 'Đã tự điền vào biểu mẫu cấp thẻ');
+    this.showMessage(
+      `Đã nhận thẻ ${cardUid}${event.newly_registered ? ' (vừa tự đăng ký vào kho)' : ''}, hãy quét QR hoặc bấm cấp thẻ.`
+    );
+    if (event.newly_registered) {
+      this.requestRefresh();
+    }
+  }
+
+  private ensureCardInLocalList(cardUid: string): void {
+    const exists = this.cards().some(c => c.card_uid === cardUid);
+    if (!exists) {
+      this.cards.update(cards => [
+        {
+          id: -Date.now(),
+          card_uid: cardUid,
+          status: 'ACTIVE',
+          is_temporary: true
+        },
+        ...cards
+      ]);
+      this.cardsReady.set(true);
+    }
   }
 
   // ==========================
@@ -1527,15 +2157,16 @@ export class CheckInComponent implements OnInit {
   // VERIFY BOOKING
   // ==========================
 
-  verifyBooking(): void {
+  verifyBooking(overrideCardUid?: string, autoFromRfid = false): void {
 
-    if (!this.canIssueCard()) return;
+    if (!autoFromRfid && !this.canIssueCard()) return;
+    if (autoFromRfid && this.saving()) return;
 
     // QR Token phân biệt chữ hoa và chữ thường
 
     const token = this.qrToken.trim();
 
-    const cardUid = this.selectedBookingCard;
+    const cardUid = (overrideCardUid ?? this.selectedBookingCard).trim().toUpperCase();
 
     if (!token || !cardUid) {
 
@@ -1548,24 +2179,26 @@ export class CheckInComponent implements OnInit {
 
     }
 
-    const cardAvailable =
-      this.availableCards().some(
-        card => card.card_uid === cardUid
-      );
+    if (!autoFromRfid) {
+      const cardAvailable =
+        this.availableCards().some(
+          card => card.card_uid === cardUid
+        );
 
-    if (!cardAvailable) {
+      if (!cardAvailable) {
 
-      this.showMessage(
-        'Thẻ RFID không còn khả dụng.',
-        true
-      );
+        this.showMessage(
+          'Thẻ RFID không còn khả dụng.',
+          true
+        );
 
-      this.selectedBookingCard = '';
+        this.selectedBookingCard = '';
 
-      this.loadData();
+        this.loadData();
 
-      return;
+        return;
 
+      }
     }
 
     this.saving.set(true);
@@ -1594,21 +2227,31 @@ export class CheckInComponent implements OnInit {
 
       next: response => {
 
+        const slotCode = this.getSlotCode(response.slot_id);
+        this.issueBanner.set(
+          `Đã cấp thẻ ${cardUid} cho ${slotCode} (Phiên #${response.session_id}). Khách quẹt thẻ ở cổng IN để vào (lần quẹt kế tiếp sẽ mở cổng).`
+        );
+
         this.showMessage(
-
-          response.message +
-          ' Phiên gửi xe #' +
-          response.session_id
-
+          response.message + ' Phiên gửi xe #' + response.session_id
         );
 
         this.qrToken = '';
 
         this.selectedBookingCard = '';
 
+        this.lastScannedUid.set('');
+
       },
 
       error: err => {
+        if (err instanceof HttpErrorResponse && err.status === 409) {
+          this.showMessage(
+            `Thẻ ${cardUid} hoặc vé đặt chỗ vừa được xử lý ở phiên khác (${this.getErrorMessage(err, 'Xung đột trạng thái')}).`,
+            true
+          );
+          return;
+        }
 
         this.showMessage(
 
@@ -1632,11 +2275,12 @@ export class CheckInComponent implements OnInit {
   // CREATE WALK-IN
   // ==========================
 
-  createWalkIn(): void {
+  createWalkIn(overrideCardUid?: string, autoFromRfid = false): void {
 
-    if (!this.canCreateWalkIn()) return;
+    if (!autoFromRfid && !this.canCreateWalkIn()) return;
+    if (autoFromRfid && this.saving()) return;
 
-    const cardUid = this.selectedWalkInCard;
+    const cardUid = (overrideCardUid ?? this.selectedWalkInCard).trim().toUpperCase();
 
     const slotId = this.selectedSlotId;
 
@@ -1651,24 +2295,26 @@ export class CheckInComponent implements OnInit {
 
     }
 
-    const cardAvailable =
-      this.availableCards().some(
-        card => card.card_uid === cardUid
-      );
+    if (!autoFromRfid) {
+      const cardAvailable =
+        this.availableCards().some(
+          card => card.card_uid === cardUid
+        );
 
-    if (!cardAvailable) {
+      if (!cardAvailable) {
 
-      this.showMessage(
-        'Thẻ RFID không còn khả dụng.',
-        true
-      );
+        this.showMessage(
+          'Thẻ RFID không còn khả dụng.',
+          true
+        );
 
-      this.selectedWalkInCard = '';
+        this.selectedWalkInCard = '';
 
-      this.loadData();
+        this.loadData();
 
-      return;
+        return;
 
+      }
     }
 
     if (
@@ -1721,28 +2367,30 @@ export class CheckInComponent implements OnInit {
           response.slot_id
         );
 
-        this.showMessage(
+        const successText =
+          `Đã cấp thẻ ${response.card_uid} cho ${slotCode} (Phiên #${response.session_id}). Khách quẹt thẻ ở cổng IN để vào (lần quẹt kế tiếp sẽ mở cổng).`;
 
-          'Đã cấp thẻ ' +
-          response.card_uid +
-
-          ' cho ' +
-          slotCode +
-
-          '. Phiên #' +
-          response.session_id +
-
-          '. Khách cần quẹt RFID tại cổng IN.'
-
-        );
+        this.issueBanner.set(successText);
+        this.showMessage(successText);
 
         this.selectedWalkInCard = '';
 
         this.selectedSlotId = null;
 
+        this.walkInWaitMode.set(false);
+
+        this.lastScannedUid.set('');
+
       },
 
       error: err => {
+        if (err instanceof HttpErrorResponse && err.status === 409) {
+          this.showMessage(
+            `Thẻ ${cardUid} vừa được xử lý ở phiên khác (${this.getErrorMessage(err, 'Xung đột trạng thái')}).`,
+            true
+          );
+          return;
+        }
 
         this.showMessage(
 
@@ -1760,6 +2408,75 @@ export class CheckInComponent implements OnInit {
 
     });
 
+  }
+
+  // ==========================
+  // OVERRIDE BARRIER (FA3)
+  // ==========================
+
+  confirmOverrideBarrier(): void {
+    const reason = this.overrideReason.trim();
+    if (reason.length < 3 || this.overriding()) {
+      this.overrideFeedback.set('Vui lòng nhập lý do mở cổng tối thiểu 3 ký tự.');
+      this.overrideFeedbackError.set(true);
+      return;
+    }
+
+    const gateLabel = this.overrideGate === 'IN' ? 'CỔNG VÀO (IN)' : 'CỔNG RA (OUT)';
+
+    this.confirmationService.confirm({
+      header: 'Xác nhận mở cổng khẩn cấp',
+      message: `Bạn có chắc chắn muốn gửi lệnh mở ${gateLabel}? Lý do: "${reason}". Thao tác sẽ được lưu vào nhật ký đối soát.`,
+      icon: 'pi pi-exclamation-triangle',
+      acceptLabel: 'Mở cổng ngay',
+      rejectLabel: 'Hủy',
+      accept: () => {
+        this.executeOverrideBarrier(this.overrideGate, reason);
+      }
+    });
+  }
+
+  private executeOverrideBarrier(gate: GateDirection, reason: string): void {
+    this.overriding.set(true);
+    this.overrideFeedback.set('');
+    this.overrideFeedbackError.set(false);
+
+    this.gateService
+      .overrideBarrier({
+        gate,
+        action: 'OPEN',
+        reason
+      })
+      .pipe(
+        timeout(15000),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => {
+          this.overriding.set(false);
+        })
+      )
+      .subscribe({
+        next: response => {
+          this.overrideReason = '';
+          if (response.command_sent) {
+            this.overrideFeedback.set(
+              `Đã ghi nhật ký và gửi lệnh mở cổng ${response.gate}. Kiểm tra barrier thực tế.`
+            );
+            this.overrideFeedbackError.set(false);
+          } else {
+            this.overrideFeedback.set(
+              `Đã ghi nhật ký mở cổng ${response.gate}, nhưng chưa xác nhận lệnh gửi xuống phần cứng (kiểm tra kết nối Gateway).`
+            );
+            this.overrideFeedbackError.set(true);
+          }
+          this.requestRefresh();
+        },
+        error: err => {
+          this.overrideFeedback.set(
+            this.getErrorMessage(err, 'Không thể gửi lệnh mở cổng.')
+          );
+          this.overrideFeedbackError.set(true);
+        }
+      });
   }
 
   // ==========================
@@ -1908,28 +2625,7 @@ export class CheckInComponent implements OnInit {
   formatDate(
     value?: string | null
   ): string {
-
-    if (!value) return '—';
-
-    const normalized =
-      /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
-        ? value
-        : value + 'Z';
-
-    const date = new Date(normalized);
-
-    if (Number.isNaN(date.getTime())) {
-
-      return '—';
-
-    }
-
-    return date.toLocaleString('vi-VN', {
-
-      timeZone: 'Asia/Ho_Chi_Minh'
-
-    });
-
+    return formatVnDate(value, true);
   }
 
   // ==========================
@@ -1968,35 +2664,40 @@ export class CheckInComponent implements OnInit {
   // ==========================
 
   private getErrorMessage(
-    err: any,
+    err: unknown,
     fallback: string
   ): string {
+    const httpErr = err as {
+      status?: number;
+      name?: string;
+      error?: { detail?: unknown };
+    };
 
-    if (err?.status === 0) {
+    if (httpErr?.status === 0) {
 
       return 'Không thể kết nối Backend.';
 
     }
 
-    if (err?.status === 401) {
+    if (httpErr?.status === 401) {
 
       return 'Phiên đăng nhập không hợp lệ.';
 
     }
 
-    if (err?.status === 403) {
+    if (httpErr?.status === 403) {
 
       return 'Không có quyền thực hiện thao tác.';
 
     }
 
-    if (err?.name === 'TimeoutError') {
+    if (httpErr?.name === 'TimeoutError') {
 
       return 'Backend phản hồi quá thời gian chờ.';
 
     }
 
-    const detail = err?.error?.detail;
+    const detail = httpErr?.error?.detail;
 
     if (typeof detail === 'string') {
 
@@ -2006,11 +2707,9 @@ export class CheckInComponent implements OnInit {
 
     if (Array.isArray(detail)) {
 
-      return detail.map(
-
-        item => item.msg || 'Dữ liệu không hợp lệ'
-
-      ).join('; ');
+      return detail
+        .map((item: { msg?: string }) => item.msg || 'Dữ liệu không hợp lệ')
+        .join('; ');
 
     }
 

@@ -27,6 +27,65 @@
   color: #263445;
   font-size: 17px;
   font-weight: 800;
+  text-decoration: none;
+}
+
+.sidebar-auth {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e8ebef;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-user-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.auth-user-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.auth-action-btn.login {
+  background: var(--brand, #0f766e);
+  color: #fff;
+  border: none;
+}
+
+.auth-action-btn.logout {
+  background: #fff;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.auth-action-btn.logout:hover {
+  background: #f8fafc;
 }
 
 .brand-logo {
@@ -109,6 +168,19 @@
 
   .sidebar-nav a i {
     width: auto;
+  }
+
+  .auth-user-pill,
+  .customer-realtime {
+    display: none;
+  }
+
+  .auth-action-btn span {
+    display: none;
+  }
+
+  .auth-action-btn {
+    padding: 10px 8px;
   }
 }
 

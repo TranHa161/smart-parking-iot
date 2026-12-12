@@ -5,10 +5,10 @@
  *  ESP32           <--Wi-Fi / MQTT----->  Mosquitto (server)
  *
  * ESP32 KHONG xu ly nghiep vu: chi chuyen nguyen dong text giua UART va MQTT.
- * Giao thuc cac dong: xem docs/UART_PROTOCOL.md trong project STM32.
+ * Giao thuc cac dong: xem docs/task-split-2026-12-10.md, muc 0.2.
  *
  *   STM32 -> server : topic  parking/gate/up      (RFID:..., SLOTS:..., BOOT)
- *   server -> STM32 : topic  parking/gate/down    (OPEN_GATE, DENY, FEE:..., RESERVE:n, CANCEL:n, SYNC)
+ *   server -> STM32 : topic  parking/gate/down    (OPEN_GATE, DENY, FEE:..., RESERVE:n, CANCEL:n, SCAN_OK, SYNC)
  *   trang thai      : topic  parking/gate/status  ("online"/"offline", retained, co LWT)
  *
  * Thu vien can cai (Library Manager): "PubSubClient" cua Nick O'Leary.
@@ -18,20 +18,7 @@
 #include <PubSubClient.h>
 #include "config.h"
 
-// ======================= CAU HINH: SUA CHO PHU HOP =======================
-const char*    WIFI_SSID = WIFI_SSID;
-const char*    WIFI_PASS = WIFI_PASS;
-
-const uint16_t MQTT_PORT = MQTT_PORT;
-const char* MQTT_HOST = MQTT_HOST;
-const char* MQTT_USER = MQTT_USER;
-const char* MQTT_PASS = MQTT_PASS;
-const char*    CLIENT_ID   = CLIENT_ID;
-
-const char*    TOPIC_UP     = TOPIC_UP;
-const char*    TOPIC_DOWN   = TOPIC_DOWN;
-const char*    TOPIC_STATUS = TOPIC_STATUS;
-
+// Wi-Fi, MQTT va topic dung truc tiep cac macro tu config.h (xem config.example.h).
 #define UART_RX_PIN     16      // noi voi PA9  (TX STM32)
 #define UART_TX_PIN     17      // noi voi PA10 (RX STM32)
 #define UART_BAUD       115200
@@ -52,13 +39,11 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   if (strcmp(topic, TOPIC_DOWN) != 0) return;
 
   char msg[LINE_MAX_LEN + 1];
-  unsigned int n = (length > LINE_MAX_LEN) ? LINE_MAX_LEN : length;
+  unsigned int n = length;
+  while (n > 0 && (payload[n - 1] == '\n' || payload[n - 1] == '\r')) --n;
+  if (n == 0 || n > LINE_MAX_LEN) return;
   memcpy(msg, payload, n);
   msg[n] = '\0';
-
-  // cat \r \n o cuoi, bo qua payload rong
-  while (n > 0 && (msg[n - 1] == '\n' || msg[n - 1] == '\r')) msg[--n] = '\0';
-  if (n == 0) return;
 
   Serial.printf("[DOWN] %s\n", msg);
   Serial2.print(msg);
@@ -71,7 +56,7 @@ void forwardLineToServer(const char* line) {
     mqtt.publish(TOPIC_UP, line);
     Serial.printf("[UP]   %s\n", line);
   } else {
-    // Mat ket noi: bo dong nay. SLOTS duoc STM32 gui lai moi 1 s nen khong mat du lieu;
+    // Mat ket noi: SLOTS duoc STM32 gui lai sau SYNC hoac moi 10 s.
     // RFID bi bo -> STM32 se hien "SERVER TIMEOUT" sau 5 s.
     Serial.printf("[DROP] %s (MQTT offline)\n", line);
   }
@@ -81,15 +66,15 @@ void uartTask() {
   while (Serial2.available()) {
     char c = (char)Serial2.read();
     if (c == '\n' || c == '\r') {
-      if (lineLen > 0) {
+      if (lineLen > 0 && lineLen <= LINE_MAX_LEN) {
         lineBuf[lineLen] = '\0';
         forwardLineToServer(lineBuf);
-        lineLen = 0;
       }
+      lineLen = 0;
     } else if (lineLen < LINE_MAX_LEN) {
       lineBuf[lineLen++] = c;
     } else {
-      lineLen = 0;            // dong qua dai: bo
+      lineLen = LINE_MAX_LEN + 1;  // bo den het dong
     }
   }
 }
@@ -104,7 +89,7 @@ void mqttTask() {
     lastMqttAttempt = now;
 
     Serial.print("[MQTT] connecting... ");
-    bool ok = mqtt.connect(CLIENT_ID,
+    bool ok = mqtt.connect(MQTT_CLIENT_ID,
                            MQTT_USER[0] ? MQTT_USER : nullptr,
                            MQTT_USER[0] ? MQTT_PASS : nullptr,
                            TOPIC_STATUS, 1, true, "offline");   // Last Will: offline
@@ -162,15 +147,17 @@ void serialDebugTask() {
   while (Serial.available()) {
     char c = (char)Serial.read();
     if (c == '\n' || c == '\r') {
-      if (sLen > 0) {
+      if (sLen > 0 && sLen <= LINE_MAX_LEN) {
         sBuf[sLen] = '\0';
         Serial.printf("[PC -> STM32] %s\n", sBuf);
         Serial2.print(sBuf);
         Serial2.print('\n');
-        sLen = 0;
       }
+      sLen = 0;
     } else if (sLen < LINE_MAX_LEN) {
       sBuf[sLen++] = c;
+    } else {
+      sLen = LINE_MAX_LEN + 1;
     }
   }
 }

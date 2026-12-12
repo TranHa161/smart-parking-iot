@@ -37,7 +37,10 @@ extern SPI_HandleTypeDef hspi1;
 #define PCD_RESETPHASE    0x0F
 
 #define PICC_REQIDL       0x26
-#define PICC_ANTICOLL     0x93
+#define PICC_ANTICOLL     0x93   /* cascade level 1 (SEL_CL1) */
+#define PICC_SEL_CL2      0x95
+#define PICC_SEL_CL3      0x97
+#define PICC_CT           0x88   /* cascade tag: UID con tiep o tang sau */
 #define PICC_HALT         0x50
 
 #define MAX_LEN           16
@@ -85,7 +88,7 @@ static MFRC522_Status_t to_card(uint8_t cmd, const uint8_t *send, uint8_t send_l
     }
 
     wr(REG_COMM_IEN, irq_en | 0x80);
-    clr_bits(REG_COMM_IRQ, 0x80);
+    wr(REG_COMM_IRQ, 0x7F);              /* xoa cac co ngat cua lan truoc */
     set_bits(REG_FIFO_LEVEL, 0x80);        /* xoa FIFO */
     wr(REG_COMMAND, PCD_IDLE);
 
@@ -145,13 +148,14 @@ static MFRC522_Status_t request(uint8_t *tag_type)
     return st;
 }
 
-static MFRC522_Status_t anticoll(uint8_t *ser)
+static MFRC522_Status_t anticoll(uint8_t sel, uint8_t *ser)
 {
     uint16_t bits = 0;
     wr(REG_BIT_FRAMING, 0x00);
-    ser[0] = PICC_ANTICOLL;
+    ser[0] = sel;
     ser[1] = 0x20;
     MFRC522_Status_t st = to_card(PCD_TRANSCEIVE, ser, 2, ser, &bits);
+    if (st == MFRC522_OK && bits != 40) return MFRC522_ERR;
     if (st == MFRC522_OK) {
         uint8_t check = 0;
         for (uint8_t i = 0; i < 4; i++) check ^= ser[i];
@@ -160,9 +164,10 @@ static MFRC522_Status_t anticoll(uint8_t *ser)
     return st;
 }
 
-static void calc_crc(const uint8_t *data, uint8_t len, uint8_t *out)
+static MFRC522_Status_t calc_crc(const uint8_t *data, uint8_t len, uint8_t *out)
 {
-    clr_bits(REG_DIV_IRQ, 0x04);
+    wr(REG_COMMAND, PCD_IDLE);
+    wr(REG_DIV_IRQ, 0x04);  /* CRCIRq: ghi 1 de xoa co cu */
     set_bits(REG_FIFO_LEVEL, 0x80);
     for (uint8_t i = 0; i < len; i++) wr(REG_FIFO_DATA, data[i]);
     wr(REG_COMMAND, PCD_CALCCRC);
@@ -173,8 +178,30 @@ static void calc_crc(const uint8_t *data, uint8_t len, uint8_t *out)
         i--;
     } while (i && !(n & 0x04));
 
+    wr(REG_COMMAND, PCD_IDLE);
+    if (!(n & 0x04)) return MFRC522_ERR;
     out[0] = rd(REG_CRC_RESULT_L);
     out[1] = rd(REG_CRC_RESULT_M);
+    return MFRC522_OK;
+}
+
+/* SELECT o tang cascade 'sel' voi 4 byte UID + BCC vua doc (ser[0..4]).
+ * The tra ve SAK + CRC (24 bit). Can SELECT tang truoc thi the moi tra loi tang sau. */
+static MFRC522_Status_t select_level(uint8_t sel, const uint8_t *ser, uint8_t *sak)
+{
+    uint8_t buf[MAX_LEN];
+    uint16_t bits = 0;
+    buf[0] = sel;
+    buf[1] = 0x70;
+    memcpy(&buf[2], ser, 5);
+    if (calc_crc(buf, 7, &buf[7]) != MFRC522_OK) return MFRC522_ERR;
+    wr(REG_BIT_FRAMING, 0x00);
+    MFRC522_Status_t st = to_card(PCD_TRANSCEIVE, buf, 9, buf, &bits);
+    if (st != MFRC522_OK || bits != 24) return MFRC522_ERR;
+    uint8_t crc[2];
+    if (calc_crc(buf, 1, crc) != MFRC522_OK || memcmp(crc, &buf[1], 2)) return MFRC522_ERR;
+    *sak = buf[0];
+    return MFRC522_OK;
 }
 
 static void halt(void)
@@ -183,7 +210,7 @@ static void halt(void)
     uint16_t bits = 0;
     buf[0] = PICC_HALT;
     buf[1] = 0;
-    calc_crc(buf, 2, &buf[2]);
+    if (calc_crc(buf, 2, &buf[2]) != MFRC522_OK) return;
     to_card(PCD_TRANSCEIVE, buf, 4, buf, &bits);
 }
 
@@ -210,18 +237,38 @@ uint8_t MFRC522_Init(void)
     return rd(REG_VERSION);
 }
 
-MFRC522_Status_t MFRC522_ReadUID(uint8_t uid[MFRC522_UID_LEN])
+MFRC522_Status_t MFRC522_ReadUID(uint8_t uid[MFRC522_UID_MAX], uint8_t *uid_len)
 {
+    static const uint8_t sel_cmd[3] = { PICC_ANTICOLL, PICC_SEL_CL2, PICC_SEL_CL3 };
     uint8_t buf[MAX_LEN];
+    uint8_t len = 0;
+
+    *uid_len = 0;
     MFRC522_Status_t st = request(buf);
     if (st != MFRC522_OK) {
         return MFRC522_NOTAG;
     }
-    st = anticoll(buf);
-    if (st != MFRC522_OK) {
-        return MFRC522_ERR;
+
+    for (uint8_t level = 0; level < 3; level++) {
+        st = anticoll(sel_cmd[level], buf);
+        if (st != MFRC522_OK) {
+            return MFRC522_ERR;
+        }
+        /* SELECT ca tang cuoi de the vao trang thai ACTIVE truoc khi HALT. */
+        uint8_t sak;
+        if (select_level(sel_cmd[level], buf, &sak) != MFRC522_OK) return MFRC522_ERR;
+        if (!(sak & 0x04)) {
+            memcpy(&uid[len], buf, 4);
+            len += 4;
+            break;
+        }
+        /* Neu SAK bao con tang tiep theo, byte dau la cascade tag, khong thuoc UID. */
+        if (level == 2 || buf[0] != PICC_CT) return MFRC522_ERR;
+        memcpy(&uid[len], &buf[1], 3);
+        len += 3;
     }
-    memcpy(uid, buf, MFRC522_UID_LEN);
+
+    *uid_len = len;
     halt();
     return MFRC522_OK;
 }

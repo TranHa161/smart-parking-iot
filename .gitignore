@@ -41,6 +41,7 @@ dist/
 # ==========================================
 firmware/stm32/Debug/
 firmware/stm32/Release/
+firmware/stm32/build/
 firmware/stm32/.settings/
 firmware/stm32/*.launch
 firmware/stm32/*.bin

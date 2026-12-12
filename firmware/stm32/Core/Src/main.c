@@ -7,15 +7,16 @@
   * Kien truc firmware: vong lap khong chan (non-blocking), moi viec la 1 task:
   *   Task_RFID     : quet the, gui RFID:<uid> len ESP32 (KHONG tu mo barrier)
   *   Task_Sensors  : do lan luot 3 sieu am, loc nhieu, cap nhat trang thai slot
-  *   Task_Command  : thuc thi lenh tu ESP32 (OPEN_GATE, DENY, FEE, RESERVE...)
-  *   Task_Slots    : cap nhat den LED + gui SLOTS:a,b,c khi thay doi / moi 1 s
+  *   Task_Command  : thuc thi lenh tu ESP32 (OPEN_GATE, DENY, FEE, SCAN_OK, RESERVE...)
+  *                   lay tu hang doi 8 o do ngat UART ghi vao
+  *   Task_Slots    : cap nhat den LED + gui SLOTS khi thay doi / moi 10 s
   *   Task_Barrier  : tu dong dong barrier
   *   Task_Buzzer   : phat coi theo mau, khong chan
   *   Task_UI       : hien thi LCD theo trang thai
   *
   * Log he thong duoc gui len PC (Hercules) qua USART2 (ST-Link Virtual COM Port, 115200 8N1).
   * Giao tiep ESP32 su dung USART1 (PA9/PA10, 115200 8N1).
-  * Giao thuc UART xem file docs/UART_PROTOCOL.md
+  * Giao thuc UART/MQTT xem docs/task-split-2026-12-10.md, muc 0.2
   ******************************************************************************
   */
 /* USER CODE END Header */
@@ -71,14 +72,22 @@ static SlotStatus_t slot_status[SLOT_COUNT];
 static bool     slot_occupied[SLOT_COUNT];     /* ket qua cam bien sau khi loc nhieu */
 static bool     slot_reserved[SLOT_COUNT];     /* co giu cho tu server              */
 static uint8_t  slot_filter_cnt[SLOT_COUNT];
+#if APP_SLOTS_WITH_DISTANCE
+static uint16_t slot_dist_cm[SLOT_COUNT];      /* 999 neu chua co so do hop le */
+#endif
 static bool     slots_dirty = true;            /* can cap nhat LED + gui len ESP32  */
 
-/* UART nhan lenh tu ESP32 */
-static uint8_t       rx_byte;
-static char          rx_line[64];
-static uint8_t       rx_len;
-static char          cmd_buf[64];
-static volatile bool cmd_ready = false;
+/* USART1 ghi vao hang doi. Khi day, lenh moi ghi de lenh cu nhat. */
+#define CMD_QUEUE_LEN   8U
+#define CMD_LINE_MAX    64U
+static uint8_t           rx_byte;
+static char              rx_line[CMD_LINE_MAX];
+static uint8_t           rx_len;
+static char              cmd_queue[CMD_QUEUE_LEN][CMD_LINE_MAX];
+static uint8_t           cmd_head = 0;   /* chi ngat UART ghi */
+static volatile uint8_t  cmd_count = 0;
+static volatile uint8_t  cmd_tail = 0;
+static volatile uint16_t cmd_dropped = 0;   /* so lenh bi bo vi hang doi day */
 
 /* Barrier */
 static bool     barrier_open = false;
@@ -143,18 +152,22 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     if (huart->Instance == USART1) {
         char c = (char)rx_byte;
         if (c == '\n' || c == '\r') {
-            if (rx_len > 0) {
+            if (rx_len > 0 && rx_len < CMD_LINE_MAX) {
                 rx_line[rx_len] = '\0';
-                if (!cmd_ready) {
-                    memcpy(cmd_buf, rx_line, (size_t)rx_len + 1);
-                    cmd_ready = true;
+                if (cmd_count == CMD_QUEUE_LEN) {
+                    cmd_tail = (cmd_tail + 1U) % CMD_QUEUE_LEN;
+                    cmd_dropped++;
+                } else {
+                    cmd_count++;
                 }
-                rx_len = 0;
+                memcpy(cmd_queue[cmd_head], rx_line, (size_t)rx_len + 1);
+                cmd_head = (cmd_head + 1U) % CMD_QUEUE_LEN;
             }
-        } else if (rx_len < sizeof(rx_line) - 1) {
+            rx_len = 0;
+        } else if (rx_len < CMD_LINE_MAX - 1U) {
             rx_line[rx_len++] = c;
         } else {
-            rx_len = 0;
+            rx_len = CMD_LINE_MAX;  /* bo phan con lai cua dong qua dai */
         }
         HAL_UART_Receive_IT(&huart1, &rx_byte, 1);
     }
@@ -311,14 +324,32 @@ static void Task_Sensors(uint32_t now)
 
     const SlotHw_t *h = &slot_hw[idx];
     float d = HCSR04_ReadCm(h->trig_port, h->trig_pin, h->echo_port, h->echo_pin);
+#if APP_SLOTS_WITH_DISTANCE
+    slot_dist_cm[idx] = (d >= 0 && d <= HCSR04_MAX_CM) ? (uint16_t)(d + 0.5f) : HCSR04_OUT_OF_RANGE;
+#endif
     Slot_Feed(idx, d);
     idx = (uint8_t)((idx + 1) % SLOT_COUNT);
 }
 
 static void Send_Slots(void)
 {
-    char msg[24];
-    snprintf(msg, sizeof(msg), "SLOTS:%d,%d,%d\n", slot_status[0], slot_status[1], slot_status[2]);
+    /* Toi da 63 ky tu truoc LF. Moi slot them 2 ky tu trang thai va toi da 4 ky tu khoang cach. */
+    _Static_assert(5 + SLOT_COUNT * (APP_SLOTS_WITH_DISTANCE ? 6 : 2) <= 63, "SLOTS exceeds UART line");
+    char msg[65] = "SLOTS:";
+    size_t n = sizeof("SLOTS:") - 1;
+    for (int i = 0; i < SLOT_COUNT; i++) {
+        if (i) msg[n++] = ',';
+        msg[n++] = '0' + slot_status[i];
+    }
+#if APP_SLOTS_WITH_DISTANCE
+    for (int i = 0; i < SLOT_COUNT; i++) {
+        int written = snprintf(msg + n, sizeof(msg) - n, "%c%u", i ? ',' : ';', (unsigned)slot_dist_cm[i]);
+        if (written < 0 || written > 4) return;
+        n += (size_t)written;
+    }
+#endif
+    msg[n++] = '\n';
+    msg[n] = '\0';
     Uart_Send(msg);
     DBG_Log("[TX -> ESP32] %s", msg);
 }
@@ -345,24 +376,29 @@ static void Task_RFID(uint32_t now)
 
     if (!TIME_REACHED(now, next_poll)) return;
     next_poll = now + RFID_POLL_MS;
-    if (!TIME_REACHED(now, lock_until)) return;
+    if (ui_state == UI_WAIT || !TIME_REACHED(now, lock_until)) return;
 
-    uint8_t uid[MFRC522_UID_LEN];
-    if (MFRC522_ReadUID(uid) != MFRC522_OK) return;
+    uint8_t uid[MFRC522_UID_MAX];
+    uint8_t uid_len = 0;
+    if (MFRC522_ReadUID(uid, &uid_len) != MFRC522_OK) return;
 
-    lock_until = now + RFID_LOCKOUT_MS;
+    lock_until = HAL_GetTick() + RFID_LOCKOUT_MS;
 
-    char hex[9];
-    snprintf(hex, sizeof(hex), "%02X%02X%02X%02X", uid[0], uid[1], uid[2], uid[3]);
+    /* Gui du UID (4, 7 hoac 10 byte). The 4 byte giu nguyen 8 ky tu nhu truoc. */
+    char hex[MFRC522_UID_MAX * 2 + 1];
+    for (uint8_t i = 0; i < uid_len; i++) {
+        snprintf(&hex[i * 2], 3, "%02X", (unsigned)uid[i]);
+    }
+    hex[uid_len * 2] = '\0';
 
-    char msg[24];
+    char msg[32];
     snprintf(msg, sizeof(msg), "RFID:%s\n", hex);
     Uart_Send(msg);
 
     DBG_Log("[RFID] Quet the thanh cong - UID: %s\r\n", hex);
 
     char l2[17];
-    snprintf(l2, sizeof(l2), "UID:%s", hex);
+    snprintf(l2, sizeof(l2), "UID:%.12s", hex);   /* LCD 16 cot */
     UI_Set(UI_WAIT, "DANG XU LY...", l2, SERVER_REPLY_TIMEOUT_MS);
     Buzzer_Pattern(1, 80, 0);
 
@@ -414,6 +450,12 @@ static void Process_Command(const char *cmd, uint32_t now)
         UI_Set(UI_FEE, "SO TIEN PHAI TRA", l2, UI_FEE_MS);
         Buzzer_Pattern(1, 80, 0);
     }
+    else if (strcmp(cmd, "SCAN_OK") == 0) {
+        /* Bao ve dang mo trang Check-in: the vua quet duoc nhan de cap cho khach.
+         * Thoat trang thai cho de LCD khong bao "SERVER TIMEOUT". */
+        UI_Set(UI_MSG, "DA NHAN THE", "XEM TREN WEB", 2000U);
+        Buzzer_Pattern(1, 50, 0);
+    }
     else if (strcmp(cmd, "SYNC") == 0) {
         slots_dirty = true;
     }
@@ -421,11 +463,24 @@ static void Process_Command(const char *cmd, uint32_t now)
 
 static void Task_Command(uint32_t now)
 {
-    if (!cmd_ready) return;
-    char local[sizeof(cmd_buf)];
-    memcpy(local, cmd_buf, sizeof(local));
-    cmd_ready = false;
-    Process_Command(local, now);
+    static uint16_t dropped_reported = 0;
+    uint16_t dropped = cmd_dropped;
+    if (dropped != dropped_reported) {
+        DBG_Log("[UART] Hang doi lenh day, da bo tong cong %u lenh\r\n", (unsigned)dropped);
+        dropped_reported = dropped;
+    }
+
+    for (uint8_t n = 0; n < CMD_QUEUE_LEN && cmd_count; n++) {
+        char local[CMD_LINE_MAX];
+        /* Ngat cung doi cmd_tail khi day. Chi khoa trong luc sao chep va lay lenh. */
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        memcpy(local, cmd_queue[cmd_tail], sizeof(local));
+        cmd_tail = (cmd_tail + 1U) % CMD_QUEUE_LEN;
+        cmd_count--;
+        __set_PRIMASK(primask);
+        Process_Command(local, now);
+    }
 }
 
 /* USER CODE END 0 */
@@ -483,6 +538,9 @@ int main(void)
 	#if APP_SELFTEST
     	Selftest_Run();      /* không bao giờ quay lại */
 	#endif
+#if APP_SLOTS_WITH_DISTANCE
+    for (int i = 0; i < SLOT_COUNT; i++) slot_dist_cm[i] = HCSR04_OUT_OF_RANGE;
+#endif
     /* UART nhan tu ESP32 */
     HAL_UART_Receive_IT(&huart1, &rx_byte, 1);
     Uart_Send("BOOT\n");

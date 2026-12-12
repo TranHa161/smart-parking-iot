@@ -750,29 +750,10 @@ interface RfidActivityLog {
       padding: 18px;
     }
 
-    .scanner-panel {
+    .scanner-panel,
+    .booking-panel {
       display: flex;
       flex-direction: column;
-    }
-
-    .camera-placeholder {
-      min-height: 225px;
-      margin-top: 16px;
-      border: 2px dashed #b9c1ca;
-      border-radius: 8px;
-      background: #f3f5f7;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      color: #7b8490;
-      font-size: 13px;
-    }
-
-    .camera-placeholder i {
-      font-size: 38px;
-      color: #8b98a5;
     }
 
     .manual-section {
@@ -830,76 +811,6 @@ interface RfidActivityLog {
       color: #b42318;
     }
 
-    .booking-panel {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .booking-heading {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .status {
-      padding: 7px 11px;
-      border-radius: 20px;
-      font-size: 11px;
-      white-space: nowrap;
-    }
-
-    .status.valid {
-      color: #24734f;
-      background: #e4f5eb;
-    }
-
-    .status.waiting {
-      color: #707984;
-      background: #eef0f2;
-    }
-
-    .booking-details {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 22px 14px;
-      margin-top: 23px;
-    }
-
-    .detail-item {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      min-width: 0;
-    }
-
-    .detail-item label {
-      color: #84909b;
-      font-size: 11px;
-    }
-
-    .detail-item strong {
-      color: #344150;
-      font-size: 12px;
-      font-weight: 600;
-      overflow-wrap: anywhere;
-    }
-
-    .no-booking {
-      flex: 1;
-      min-height: 190px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      color: #9aa2aa;
-      font-size: 12px;
-    }
-
-    .no-booking i {
-      font-size: 26px;
-    }
-
     .booking-actions {
       display: flex;
       gap: 10px;
@@ -907,15 +818,11 @@ interface RfidActivityLog {
       padding-top: 24px;
     }
 
-    .confirm-button,
-    .reject-button {
+    .confirm-button {
       min-height: 44px;
       border-radius: 7px;
       font-size: 12px;
       font-weight: 600;
-    }
-
-    .confirm-button {
       flex: 1;
       border: none;
       background: #28734f;
@@ -924,13 +831,6 @@ interface RfidActivityLog {
 
     .confirm-button i {
       margin-right: 6px;
-    }
-
-    .reject-button {
-      min-width: 105px;
-      border: 1px solid #b65b5b;
-      background: white;
-      color: #a54848;
     }
 
     button:disabled {
@@ -974,18 +874,6 @@ interface RfidActivityLog {
       white-space: nowrap;
     }
 
-    .result {
-      font-size: 11px;
-    }
-
-    .result.success {
-      color: #28734f;
-    }
-
-    .result.failed {
-      color: #b34b4b;
-    }
-
     .empty-message {
       padding: 25px;
       text-align: center;
@@ -995,10 +883,6 @@ interface RfidActivityLog {
     @media (max-width: 900px) {
       .checkin-layout {
         grid-template-columns: 1fr;
-      }
-
-      .booking-details {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
 
@@ -1016,16 +900,8 @@ interface RfidActivityLog {
         font-size: 20px;
       }
 
-      .booking-details {
-        grid-template-columns: 1fr 1fr;
-      }
-
       .booking-actions {
         flex-direction: column;
-      }
-
-      .reject-button {
-        min-height: 42px;
       }
     }
 

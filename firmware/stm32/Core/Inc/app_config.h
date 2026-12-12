@@ -13,8 +13,8 @@
 /* ---- Cam bien sieu am -------------------------------------------------- */
 #define SLOT_COUNT                  3
 #define SENSOR_PERIOD_MS            60U    /* moi lan do 1 sensor, cach nhau >= 60 ms */
-#define OCCUPIED_CM                 12U    /* <= nguong nay: co xe                     */
-#define FREE_CM                     16U    /* >= nguong nay: het xe (co tre/hysteresis)*/
+#define OCCUPIED_CM                 6U     /* <= nguong nay: co xe                     */
+#define FREE_CM                     8U     /* >= nguong nay: het xe; giua 2 nguong: giu trang thai */
 #define FILTER_COUNT                3U     /* so lan do lien tiep giong nhau moi doi   */
 
 /* ---- Servo barrier (SG90, PWM 50 Hz, 1 tick = 1 us) --------------------- */

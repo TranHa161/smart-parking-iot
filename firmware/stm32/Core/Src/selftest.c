@@ -190,8 +190,7 @@ void Selftest_Run(void)
 
     /* 5. Sieu am: doc lien tuc, in ra Hercules va LCD */
     DBG_Log("[TEST 5/5] SIEU AM: doc lien tuc. DAT TAY/GIAY CACH CAM BIEN 5-10 cm, so phai giam.\r\n");
-    DBG_Log("   999 = cam bien chay nhung khong co vat can trong 1 m (binh thuong neu truoc mat trong)\r\n");
-    DBG_Log("   998 = KHONG phan hoi (kiem tra 5V, GND, TRIG, chan ECHO)   997 = ECHO bi ket muc cao (cham nguon?)\r\n");
+    DBG_Log("   999 = khong co vat can trong 1 m hoac khong nhan duoc xung ECHO hop le\r\n");
     for (int i = 0; i < 3; i++) {
         DBG_Log("   Muc nghi %s = %d (phai la 0 khi khong co xung)\r\n",
                 echo[i].name, HAL_GPIO_ReadPin(echo[i].port, echo[i].pin));

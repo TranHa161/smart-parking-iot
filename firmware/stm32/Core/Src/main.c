@@ -282,7 +282,7 @@ static void Slots_Recompute(void)
     }
 }
 
-static void Slot_Feed(int i, uint16_t dist_cm)
+static void Slot_Feed(int i, float dist_cm)
 {
     bool target = slot_occupied[i];
     if (dist_cm <= OCCUPIED_CM)      target = true;
@@ -294,7 +294,7 @@ static void Slot_Feed(int i, uint16_t dist_cm)
             slot_filter_cnt[i] = 0;
             if (target) slot_reserved[i] = false;
             DBG_Log("[SENSOR] Xac nhan Slot %d: %s (Khoang cach: %u cm)\r\n",
-                    i + 1, target ? "CO XE" : "TRONG", dist_cm);
+                    i + 1, target ? "CO XE" : "TRONG", (unsigned)dist_cm);
         }
     } else {
         slot_filter_cnt[i] = 0;
@@ -310,7 +310,7 @@ static void Task_Sensors(uint32_t now)
     next = now + SENSOR_PERIOD_MS;
 
     const SlotHw_t *h = &slot_hw[idx];
-    uint16_t d = HCSR04_ReadCm(h->trig_port, h->trig_pin, h->echo_port, h->echo_pin);
+    float d = HCSR04_ReadCm(h->trig_port, h->trig_pin, h->echo_port, h->echo_pin);
     Slot_Feed(idx, d);
     idx = (uint8_t)((idx + 1) % SLOT_COUNT);
 }

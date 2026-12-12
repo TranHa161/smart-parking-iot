@@ -6,11 +6,12 @@ import logging
 logger = logging.getLogger("websocket")
 
 # Sự kiện được phát cho mọi trình duyệt (trang khách). Dữ liệu được lọc bỏ trường nhạy cảm.
+# RFID_SCANNED chỉ phát trên kênh /ws/staff (không còn trên kênh công khai).
 PUBLIC_EVENTS = {
-    "SLOT_UPDATED", "BOOKING_EXPIRED", "BOOKING_CANCELLED", "BOOKING_VERIFIED",
-    "ENTRY_EXPIRED", "VEHICLE_EXITED", "GATE_EVENT", "RFID_SCANNED",
+    "SLOT_UPDATED", "SLOT_DISTANCE", "BOOKING_EXPIRED", "BOOKING_CANCELLED",
+    "BOOKING_VERIFIED", "ENTRY_EXPIRED", "VEHICLE_EXITED", "GATE_EVENT",
 }
-SENSITIVE_KEYS = {"phone_number", "total_fee", "reason", "actor_id", "license_plate"}
+SENSITIVE_KEYS = {"card_uid", "phone_number", "total_fee", "reason", "actor_id", "license_plate"}
 
 
 def _public_view(data: Any) -> Any:
@@ -20,15 +21,30 @@ def _public_view(data: Any) -> Any:
 
 
 class ConnectionManager:
-    """Hai nhóm kết nối: public (/ws/parking) và staff (/ws/staff, đã xác thực guard/admin)."""
+    """Hai nhóm kết nối: public (/ws/parking) và staff (/ws/staff, đã xác thực guard/admin).
+
+    Cờ chế độ cấp thẻ (ISSUE_MODE) gắn theo từng kết nối staff; khi ngắt kết nối sẽ tự xóa.
+    """
 
     def __init__(self):
         self.public: list[WebSocket] = []
         self.staff: list[WebSocket] = []
+        self.issue_mode_clients: set[WebSocket] = set()
 
     @property
     def active_connections(self) -> list[WebSocket]:
         return self.public + self.staff
+
+    @property
+    def is_issue_mode_active(self) -> bool:
+        return len(self.issue_mode_clients) > 0
+
+    def set_issue_mode(self, websocket: WebSocket, enabled: bool):
+        if enabled and websocket in self.staff:
+            self.issue_mode_clients.add(websocket)
+        else:
+            self.issue_mode_clients.discard(websocket)
+        logger.info("ISSUE_MODE updated: active_clients=%d", len(self.issue_mode_clients))
 
     async def connect(self, websocket: WebSocket, staff: bool = False):
         await websocket.accept()
@@ -37,6 +53,7 @@ class ConnectionManager:
                     "staff" if staff else "public", len(self.public), len(self.staff))
 
     def disconnect(self, websocket: WebSocket):
+        self.issue_mode_clients.discard(websocket)
         for group in (self.public, self.staff):
             if websocket in group:
                 group.remove(websocket)

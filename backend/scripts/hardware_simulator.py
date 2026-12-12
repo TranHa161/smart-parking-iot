@@ -1,168 +1,326 @@
 #!/usr/bin/env python3
 """
-hardware_simulator.py
-Mô phỏng Kit vi điều khiển STM32F401RE, Cảm biến siêu âm HC-SR04, Đầu đọc RC522 và Động cơ Servo SG90.
-Cho phép kiểm thử toàn bộ Backend FastAPI mà không cần cắm bất kỳ phần cứng thật nào!
+hardware_simulator.py — Mô phỏng mạch STM32F401RE + ESP32 Gateway theo giao thức Text (mục 0.2).
+
+Topics:
+  - Mạch -> Server : parking/gate/up      (BOOT, SLOTS:s1,s2,s3[;d1,d2,d3], RFID:<UID>)
+  - Server -> Mạch : parking/gate/down    (OPEN_GATE, DENY, FEE:<n>, SCAN_OK, RESERVE:<n>, CANCEL:<n>, SYNC)
+  - Trạng thái     : parking/gate/status  ("online"/"offline", retained + LWT)
+
+Ví dụ chạy:
+  python scripts/hardware_simulator.py
+  python scripts/hardware_simulator.py --host localhost --port 1883 --single-slot --with-distance
 """
 
+import argparse
 import sys
-import json
-import time
 import threading
+import time
 import paho.mqtt.client as mqtt
 
-# Cấu hình MQTT Broker (Có thể dùng 'localhost' hoặc broker công cộng 'broker.emqx.io' / 'test.mosquitto.org')
-MQTT_HOST = "localhost"
-MQTT_PORT = 1883
 
-# Trạng thái giả lập của mô hình (3 slot khớp SLOT_COUNT=3 trên STM32)
-slots_state = {
-    1: {"color": "GREEN", "occupied": False},
-    2: {"color": "GREEN", "occupied": False},
-    3: {"color": "GREEN", "occupied": False},
-}
-barrier_state = "CLOSED"
+class HardwareSimulator:
+    def __init__(
+        self,
+        *,
+        host: str = "localhost",
+        port: int = 1883,
+        username: str = "",
+        password: str = "",
+        slot_count: int = 3,
+        single_slot: bool = False,
+        with_distance: bool = False,
+        heartbeat_sec: float = 10.0,
+    ):
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
+        self.slot_count = slot_count
+        self.single_slot = single_slot
+        self.with_distance = with_distance
+        self.heartbeat_sec = heartbeat_sec
 
+        self.occupied = [False] * slot_count
+        self.reserved = [False] * slot_count
+        self.distances = [120] * slot_count
 
-def on_connect(client, userdata, flags, rc, properties=None):
-    if rc == 0:
-        print("\n" + "="*60)
-        print("✅ [MÔ PHỎNG PHẦN CỨNG] Đã kết nối MQTT Broker thành công!")
-        print(f"   Đang giả lập: Kit STM32F401RE + 3 Cảm biến HC-SR04 + Đèn LED + SG90")
-        print("="*60)
-        # Đăng ký nhận lệnh từ Backend gửi xuống
-        client.subscribe("parking/gate/barrier_cmd")
-        client.subscribe("parking/slot/+/led_cmd")
-    else:
-        print(f"❌ Kết nối MQTT thất bại với mã lỗi rc={rc}")
+        self.barrier_open = False
+        self.waiting_reply = False
+        self.wait_deadline = 0.0
+        self.lcd_l1 = "SMART PARKING"
+        self.lcd_l2 = f"SLOT TRONG: {slot_count}/{slot_count}"
 
+        self._lock = threading.Lock()
+        self._busy_until = 0.0
+        self._stop_event = threading.Event()
+        self.client: mqtt.Client | None = None
 
-def on_message(client, userdata, msg):
-    global barrier_state
-    topic = msg.topic
-    payload = json.loads(msg.payload.decode("utf-8"))
+    def _slot_codes(self) -> list[int]:
+        codes = []
+        for i in range(self.slot_count):
+            if self.occupied[i]:
+                codes.append(2)
+            elif self.reserved[i]:
+                codes.append(1)
+            else:
+                codes.append(0)
+        return codes
 
-    # 1. Lệnh điều khiển Barrier từ Backend
-    if "barrier_cmd" in topic:
-        action = payload.get("action", "OPEN")
-        gate = payload.get("gate", "IN")
-        duration = payload.get("duration_seconds", 5)
-        print(f"\n📥 [NHẬN TỪ CLOUD] LỆNH ĐIỀU KHIỂN CƠ CẤU CHẤP HÀNH:")
-        print(f"   ==> [SERVO SG90 - Cổng {gate}]: Quay góc 90° để {action} BARRIER 🚧")
-        barrier_state = "OPEN"
+    def format_slots_line(self) -> str:
+        codes_str = ",".join(str(c) for c in self._slot_codes())
+        if self.with_distance:
+            dist_str = ",".join(str(d) for d in self.distances)
+            return f"SLOTS:{codes_str};{dist_str}"
+        return f"SLOTS:{codes_str}"
 
-        # Giả lập tự động đóng lại sau `duration` giây
+    def _publish_up(self, line: str):
+        if self.client and self.client.is_connected():
+            self.client.publish("parking/gate/up", line, qos=1)
+            print(f"\n📤 [UP]   {line}")
+        else:
+            print(f"\n⚠️  [DROP] {line} (MQTT offline)")
+
+    def _on_connect(self, client, userdata, flags, rc, properties=None):
+        if rc == 0:
+            print("\n" + "=" * 64)
+            print("✅ [SIMULATOR] Đã kết nối MQTT Broker!")
+            print(f"   Giao thức: Text UART/MQTT | {self.slot_count} slot | "
+                  f"single-slot={'ON' if self.single_slot else 'OFF'} | "
+                  f"distance={'ON' if self.with_distance else 'OFF'}")
+            print("=" * 64)
+            client.publish("parking/gate/status", "online", qos=1, retain=True)
+            client.subscribe("parking/gate/down", qos=1)
+            self._publish_up("BOOT")
+            self._publish_up(self.format_slots_line())
+        else:
+            print(f"❌ Kết nối MQTT thất bại, rc={rc}")
+
+    def _on_message(self, client, userdata, msg):
+        if msg.topic != "parking/gate/down":
+            return
+        cmd = msg.payload.decode("utf-8", errors="ignore").strip()
+        if not cmd:
+            return
+
+        now = time.monotonic()
+        with self._lock:
+            if self.single_slot and now < self._busy_until:
+                print(f"\n🗑️  [DROPPED - single-slot busy] Bỏ mất lệnh: {cmd}")
+                return
+            if self.single_slot:
+                # Giả lập firmware cũ bận xử lý ~100 ms (đo siêu âm / LCD)
+                self._busy_until = now + 0.10
+
+        self._handle_down_command(cmd)
+
+    def _open_barrier(self):
+        self.barrier_open = True
+        print("   🚧 [SERVO SG90] MỞ BARRIER (90°) — sẽ tự đóng sau 4 giây")
+
         def auto_close():
-            time.sleep(duration)
-            print(f"\n   ==> [SERVO SG90 - Cổng {gate}]: Xe đã qua. Barrier tự động ĐÓNG LẠI ⬇️")
-            barrier_state = "CLOSED"
+            time.sleep(4.0)
+            self.barrier_open = False
+            print("\n   ⬇️  [SERVO SG90] Tự động ĐÓNG BARRIER (0°)")
 
         threading.Thread(target=auto_close, daemon=True).start()
 
-    # 2. Lệnh đổi màu đèn LED tại Slot
-    elif "led_cmd" in topic:
-        slot_id = payload.get("slot_id")
-        color = payload.get("color", "GREEN")
-        if slot_id in slots_state:
-            slots_state[slot_id]["color"] = color
-        
-        icons = {"GREEN": "🟢 (XANH - Trống)", "YELLOW": "🟡 (VÀNG - Đang giữ chỗ)", "RED": "🔴 (ĐỎ - Có xe)"}
-        print(f"\n📥 [NHẬN TỪ CLOUD] ĐỔI MÀU ĐÈN LED:")
-        print(f"   ==> Slot {slot_id}: Đèn chuyển sang {icons.get(color, color)}")
+    def _handle_down_command(self, cmd: str):
+        print(f"\n📥 [DOWN] {cmd}")
+        if cmd == "OPEN_GATE":
+            self.waiting_reply = False
+            self.lcd_l1, self.lcd_l2 = "MOI QUA CONG", "XIN CAM ON"
+            print("   🔊 Buzzer: BÍP (1 tiếng) | LCD: MOI QUA CONG")
+            self._open_barrier()
+        elif cmd == "DENY":
+            self.waiting_reply = False
+            self.lcd_l1, self.lcd_l2 = "THE KHONG HOP LE", "LIEN HE BAO VE"
+            print("   🔊 Buzzer: BÍP-BÍP-BÍP (3 tiếng) | LCD: THE KHONG HOP LE / LIEN HE BAO VE")
+        elif cmd.startswith("FEE:"):
+            self.waiting_reply = False
+            fee = cmd[4:].strip()
+            self.lcd_l1, self.lcd_l2 = "PHI GUI XE:", f"{fee} VND"
+            print(f"   🔊 Buzzer: BÍP-BÍP (2 tiếng) | LCD: PHI GUI XE: {fee} VND")
+        elif cmd == "SCAN_OK":
+            self.waiting_reply = False
+            self.lcd_l1, self.lcd_l2 = "DA NHAN THE", "CHO CAP THE..."
+            print("   🔊 Buzzer: Bíp ngắn | LCD: DA NHAN THE")
+        elif cmd.startswith("RESERVE:"):
+            idx = self._parse_idx(cmd[8:])
+            if idx is not None:
+                self.reserved[idx] = True
+                print(f"   🟡 Slot {idx + 1}: Đèn VÀNG (Giữ chỗ)")
+                self._publish_up(self.format_slots_line())
+        elif cmd.startswith("CANCEL:"):
+            idx = self._parse_idx(cmd[7:])
+            if idx is not None:
+                self.reserved[idx] = False
+                print(f"   🟢 Slot {idx + 1}: Hủy giữ chỗ")
+                self._publish_up(self.format_slots_line())
+        elif cmd == "SYNC":
+            self._publish_up(self.format_slots_line())
+        else:
+            print(f"   ℹ️  Lệnh không nhận diện (bỏ qua): {cmd}")
 
+    def _parse_idx(self, s: str) -> int | None:
+        try:
+            n = int(s.strip())
+            if 1 <= n <= self.slot_count:
+                return n - 1
+        except ValueError:
+            pass
+        return None
 
-def print_dashboard():
-    print("\n" + "-"*50)
-    print("🚗 [TRẠNG THÁI HIỆN TẠI CỦA BÃI ĐỖ XE - PHẦN CỨNG MÔ PHỎNG]")
-    for sid, data in slots_state.items():
-        occ = "ĐANG ĐỖ" if data["occupied"] else "TRỐNG"
-        print(f"  Slot {sid}: Đèn {data['color']:<6} | Cảm biến HC-SR04: {occ}")
-    print(f"  Barrier cổng vào/ra: [{barrier_state}]")
-    print("-"*50)
+    def _background_loop(self):
+        next_hb = time.monotonic() + self.heartbeat_sec
+        while not self._stop_event.is_set():
+            now = time.monotonic()
+            if self.waiting_reply and now >= self.wait_deadline:
+                self.waiting_reply = False
+                self.lcd_l1, self.lcd_l2 = "SERVER TIMEOUT", "THU LAI SAU"
+                print("\n⏱️  [LCD] SERVER TIMEOUT — THU LAI SAU (quá 5 giây không nhận phản hồi!)")
+            if now >= next_hb:
+                next_hb = now + self.heartbeat_sec
+                if self.client and self.client.is_connected():
+                    self.client.publish("parking/gate/up", self.format_slots_line(), qos=0)
+            time.sleep(0.2)
+
+    def swipe_card(self, uid: str):
+        uid = uid.strip().upper()
+        if not uid:
+            return
+        self.waiting_reply = True
+        self.wait_deadline = time.monotonic() + 5.0
+        self.lcd_l1, self.lcd_l2 = "DANG XU LY...", f"UID:{uid[:12]}"
+        self._publish_up(f"RFID:{uid}")
+
+    def set_slot_occupied(self, slot_num: int, occupied: bool, distance_cm: int | None = None):
+        idx = slot_num - 1
+        if not (0 <= idx < self.slot_count):
+            print(f"❌ Slot phải từ 1 đến {self.slot_count}")
+            return
+        self.occupied[idx] = occupied
+        if occupied:
+            self.reserved[idx] = False
+        self.distances[idx] = distance_cm if distance_cm is not None else (8 if occupied else 120)
+        self._publish_up(self.format_slots_line())
+
+    def print_dashboard(self):
+        codes = self._slot_codes()
+        icons = {0: "🟢 TRỐNG", 1: "🟡 GIỮ CHỖ", 2: "🔴 CÓ XE"}
+        print("\n" + "-" * 56)
+        print("🚗 [TRẠNG THÁI MÔ HÌNH STM32 + ESP32 SIMULATOR]")
+        for i in range(self.slot_count):
+            print(f"   Slot {i + 1}: {icons[codes[i]]:<14} | Khoảng cách: {self.distances[i]} cm")
+        print(f"   Barrier : {'OPEN 🚧' if self.barrier_open else 'CLOSED ⬇️'}")
+        print(f"   LCD     : [{self.lcd_l1}] / [{self.lcd_l2}]")
+        print("-" * 56)
+
+    def start(self):
+        try:
+            self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        except AttributeError:
+            self.client = mqtt.Client()
+
+        if self.username:
+            self.client.username_pw_set(self.username, self.password)
+        self.client.will_set("parking/gate/status", "offline", qos=1, retain=True)
+        self.client.on_connect = self._on_connect
+        self.client.on_message = self._on_message
+
+        print(f"Đang kết nối MQTT Broker tại {self.host}:{self.port}...")
+        try:
+            self.client.connect(self.host, self.port, 60)
+        except Exception as e:
+            print(f"❌ Không thể kết nối MQTT Broker: {e}")
+            sys.exit(1)
+
+        self.client.loop_start()
+        threading.Thread(target=self._background_loop, daemon=True).start()
+        time.sleep(0.8)
+
+        menu = f"""
+================= MÔ PHỎNG MẠCH (GIAO THỨC TEXT 0.2) =================
+  r <UID>        : Quẹt thẻ RFID (vd: r CARD1 hoặc r 04A1B2C3D4E5F6)
+  p <1..{self.slot_count}> [cm] : Xe ĐỖ vào slot (vd: p 1 hoặc p 1 9)
+  l <1..{self.slot_count}> [cm] : Xe RỜI khỏi slot (vd: l 1)
+  b              : Gửi lại BOOT (mô phỏng STM32 khởi động lại)
+  s              : Gửi ngay SLOTS
+  d              : Xem trạng thái mạch & LCD hiện tại
+  q              : Thoát
+======================================================================
+Lệnh> """
+        try:
+            while True:
+                raw = input(menu).strip()
+                if not raw:
+                    continue
+                parts = raw.split()
+                cmd = parts[0].lower()
+                if cmd == "q":
+                    break
+                elif cmd == "d":
+                    self.print_dashboard()
+                elif cmd == "b":
+                    self._publish_up("BOOT")
+                elif cmd == "s":
+                    self._publish_up(self.format_slots_line())
+                elif cmd == "r":
+                    uid = parts[1] if len(parts) > 1 else "CARD1"
+                    self.swipe_card(uid)
+                elif cmd in ("p", "l") and len(parts) >= 2:
+                    try:
+                        slot_num = int(parts[1])
+                        dist = int(parts[2]) if len(parts) >= 3 else None
+                        self.set_slot_occupied(slot_num, occupied=(cmd == "p"), distance_cm=dist)
+                    except ValueError:
+                        print("❌ Cú pháp: p <slot> [cm] hoặc l <slot> [cm]")
+                else:
+                    print("❌ Lệnh không hợp lệ.")
+        except (KeyboardInterrupt, EOFError):
+            pass
+        finally:
+            self._stop_event.set()
+            if self.client:
+                self.client.publish("parking/gate/status", "offline", qos=1, retain=True)
+                time.sleep(0.2)
+                self.client.loop_stop()
+                self.client.disconnect()
+            print("Đã dừng simulator.")
 
 
 def main():
-    try:
-        try:
-            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="hardware_simulator")
-        except AttributeError:
-            client = mqtt.Client(client_id="hardware_simulator")
+    parser = argparse.ArgumentParser(description="Smart Parking STM32/ESP32 Text Protocol Simulator")
+    parser.add_argument("--host", default="localhost", help="MQTT Broker host (mặc định: localhost)")
+    parser.add_argument("--port", type=int, default=1883, help="MQTT Broker port (mặc định: 1883)")
+    parser.add_argument("--user", default="", help="MQTT username")
+    parser.add_argument("--password", default="", help="MQTT password")
+    parser.add_argument("--slots", type=int, default=3, help="Số slot cảm biến (mặc định: 3)")
+    parser.add_argument(
+        "--single-slot",
+        action="store_true",
+        help="Mô phỏng firmware cũ chỉ giữ 1 lệnh chờ (bỏ lệnh tới khi đang bận)",
+    )
+    parser.add_argument(
+        "--with-distance",
+        action="store_true",
+        help="Gửi SLOTS dạng mới kèm khoảng cách (SLOTS:s1,s2,s3;d1,d2,d3)",
+    )
+    parser.add_argument("--heartbeat", type=float, default=10.0, help="Chu kỳ nhịp tim SLOTS (giây)")
+    args = parser.parse_args()
 
-        client.on_connect = on_connect
-        client.on_message = on_message
-
-        print(f"Đang kết nối tới MQTT Broker tại {MQTT_HOST}:{MQTT_PORT}...")
-        client.connect(MQTT_HOST, MQTT_PORT, 60)
-        client.loop_start()
-    except Exception as e:
-        print(f"❌ Không thể kết nối tới MQTT Broker: {e}")
-        print("💡 Gợi ý: Hãy bật Mosquitto bằng Docker hoặc đổi MQTT_HOST sang 'broker.emqx.io' trong file này.")
-        sys.exit(1)
-
-    time.sleep(1)
-
-    menu = """
-===================== BẢNG ĐIỀU KHIỂN GIẢ LẬP =====================
-[1] Giả lập: Khách quẹt thẻ RFID tại cổng VÀO (gate="IN", UID="TEST_CARD_01")
-[2] Giả lập: Xe đỗ vào Slot 1 (HC-SR04 phát hiện khoảng cách 15cm)
-[3] Giả lập: Xe rời khỏi Slot 1 (HC-SR04 phát hiện khoảng cách 150cm)
-[4] Giả lập: Khách quẹt thẻ RFID tại cổng RA (gate="OUT", UID="TEST_CARD_01")
-[5] Giả lập: Xe đỗ vào Slot 2
-[6] Giả lập: Xe rời khỏi Slot 2
-[d] Xem trạng thái trực quan hiện tại
-[q] Thoát chương trình
-==================================================================
-Nhập lựa chọn của bạn: """
-
-    while True:
-        try:
-            choice = input(menu).strip().lower()
-            if choice == "1":
-                payload = json.dumps({"gate": "IN", "card_uid": "TEST_CARD_01", "timestamp": int(time.time())})
-                client.publish("parking/gate/rfid_read", payload)
-                print("\n📤 [STM32 ĐÃ GỬI] Quẹt thẻ RFID 'TEST_CARD_01' tại cổng VÀO.")
-
-            elif choice == "2":
-                slots_state[1]["occupied"] = True
-                payload = json.dumps({"slot_id": 1, "occupied": True, "distance_cm": 15.0})
-                client.publish("parking/slot/1/occupancy", payload)
-                print("\n📤 [HC-SR04 ĐÃ GỬI] Xe đã đỗ vào Slot 1 (Khoảng cách 15cm).")
-
-            elif choice == "3":
-                slots_state[1]["occupied"] = False
-                payload = json.dumps({"slot_id": 1, "occupied": False, "distance_cm": 150.0})
-                client.publish("parking/slot/1/occupancy", payload)
-                print("\n📤 [HC-SR04 ĐÃ GỬI] Xe đã rời khỏi Slot 1.")
-
-            elif choice == "4":
-                payload = json.dumps({"gate": "OUT", "card_uid": "TEST_CARD_01", "timestamp": int(time.time())})
-                client.publish("parking/gate/rfid_read", payload)
-                print("\n📤 [STM32 ĐÃ GỬI] Quẹt thẻ RFID 'TEST_CARD_01' tại cổng RA (Yêu cầu tính tiền).")
-
-            elif choice == "5":
-                slots_state[2]["occupied"] = True
-                payload = json.dumps({"slot_id": 2, "occupied": True, "distance_cm": 18.0})
-                client.publish("parking/slot/2/occupancy", payload)
-                print("\n📤 [HC-SR04 ĐÃ GỬI] Xe đã đỗ vào Slot 2.")
-
-            elif choice == "6":
-                slots_state[2]["occupied"] = False
-                payload = json.dumps({"slot_id": 2, "occupied": False, "distance_cm": 160.0})
-                client.publish("parking/slot/2/occupancy", payload)
-                print("\n📤 [HC-SR04 ĐÃ GỬI] Xe đã rời khỏi Slot 2.")
-
-            elif choice == "d":
-                print_dashboard()
-
-            elif choice == "q":
-                print("Đang thoát...")
-                client.loop_stop()
-                client.disconnect()
-                break
-        except KeyboardInterrupt:
-            break
+    sim = HardwareSimulator(
+        host=args.host,
+        port=args.port,
+        username=args.user,
+        password=args.password,
+        slot_count=args.slots,
+        single_slot=args.single_slot,
+        with_distance=args.with_distance,
+        heartbeat_sec=args.heartbeat,
+    )
+    sim.start()
 
 
 if __name__ == "__main__":
     main()
-

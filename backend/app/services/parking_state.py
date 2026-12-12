@@ -1,4 +1,3 @@
-from app.core.time import utc_now
 """All capacity/state writers acquire one DB row before reading.
 
 Serializing transitions is intentional for this single-lot demo. UPDATE locks
@@ -6,6 +5,7 @@ work on SQLite as well as PostgreSQL. Side effects are sent after commit.
 """
 from contextlib import asynccontextmanager
 from sqlalchemy import select, update
+from app.core.time import utc_now
 from app.core.database import AsyncSessionLocal
 from app.models.models import (Booking, BookingStatus, ParkingControl, ParkingSession,
                                RfidCard, SessionStatus, Slot, SlotStatus)
@@ -24,17 +24,29 @@ async def state_transaction():
             yield db
 
 
-async def sync_slot(db, slot, events):
+async def sync_slot(db, slot, events, *, prev_status: SlotStatus | None = None):
     await db.flush()
+    old_status = prev_status if prev_status is not None else slot.status
     held_session = await db.scalar(select(ParkingSession.id).where(
         ParkingSession.slot_id == slot.id, ParkingSession.time_out.is_(None)).limit(1))
     held_booking = await db.scalar(select(Booking.id).where(
         Booking.slot_id == slot.id,
         Booking.status.in_([BookingStatus.PENDING, BookingStatus.VERIFIED])).limit(1))
-    slot.status = (SlotStatus.OCCUPIED if slot.physical_occupied else
-                   SlotStatus.RESERVED if held_session or held_booking else SlotStatus.AVAILABLE)
-    events.append(("SLOT_UPDATED", {"id": slot.id, "code": slot.code,
-                   "status": slot.status.value, "distance_cm": slot.distance_cm}))
+    new_status = (SlotStatus.OCCUPIED if slot.physical_occupied else
+                  SlotStatus.RESERVED if held_session or held_booking else SlotStatus.AVAILABLE)
+    slot.status = new_status
+    events.append((
+        "SLOT_UPDATED",
+        {
+            "id": slot.id,
+            "hw_index": slot.hw_index,
+            "code": slot.code,
+            "status": slot.status.value,
+            "distance_cm": slot.distance_cm,
+            "distance_measured": bool(slot.distance_measured),
+            "_status_changed": new_status != old_status,
+        },
+    ))
 
 
 async def expire_holds(db, events, now=None):
@@ -64,6 +76,12 @@ async def expire_holds(db, events, now=None):
 async def dispatch(events):
     for kind, data in events:
         if kind == "SLOT_UPDATED":
-            color = {"AVAILABLE": "GREEN", "RESERVED": "YELLOW", "OCCUPIED": "RED"}[data["status"]]
-            mqtt_service.publish_led_command(data["id"], color)
-        await ws_manager.broadcast(kind, data)
+            payload = dict(data)
+            status_changed = payload.pop("_status_changed", True)
+            if status_changed:
+                color = {"AVAILABLE": "GREEN", "RESERVED": "YELLOW", "OCCUPIED": "RED"}[payload["status"]]
+                hw_index = payload.get("hw_index") or payload["id"]
+                mqtt_service.publish_led_command(hw_index, color)
+            await ws_manager.broadcast(kind, payload)
+        else:
+            await ws_manager.broadcast(kind, data)

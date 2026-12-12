@@ -1,10 +1,20 @@
-from pydantic import BaseModel, Field, ConfigDict, StrictBool
+from pydantic import BaseModel, Field, ConfigDict, StrictBool, PlainSerializer, StringConstraints
 from datetime import datetime
 from typing import Optional, Literal, Annotated
-from pydantic import StringConstraints
+from app.core.time import format_utc_iso
 from app.models.models import SlotStatus, BookingStatus, PaymentStatus, SessionStatus
 
 CardUid = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=1, max_length=50)]
+UtcDatetime = Annotated[datetime, PlainSerializer(format_utc_iso, return_type=str)]
+
+
+# ---------------- CONFIG ----------------
+class PublicConfigResponse(BaseModel):
+    hourly_rate: int
+    booking_expiration_minutes: int
+    entry_authorization_minutes: int
+    slot_count: int
+    exit_reopen_window_minutes: int
 
 
 # ---------------- SLOTS ----------------
@@ -14,14 +24,16 @@ class SlotBase(BaseModel):
 
 
 class SlotCreate(SlotBase):
-    pass
+    hw_index: int = Field(..., ge=1, description="Chỉ số cảm biến/LED trên mạch (1..SLOT_COUNT)")
 
 
 class SlotResponse(SlotBase):
     id: int
+    hw_index: int
     status: SlotStatus
     distance_cm: float
-    updated_at: Optional[datetime] = None
+    distance_measured: bool = False
+    updated_at: Optional[UtcDatetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -47,13 +59,35 @@ class BookingResponse(BaseModel):
     status: BookingStatus
     session_status: Optional[SessionStatus] = None
     total_fee: Optional[int] = None
-    time_in: Optional[datetime] = None
-    time_out: Optional[datetime] = None
-    created_at: datetime
-    expires_at: datetime
+    time_in: Optional[UtcDatetime] = None
+    time_out: Optional[UtcDatetime] = None
+    created_at: UtcDatetime
+    expires_at: UtcDatetime
     remaining_seconds: int
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AdminBookingItem(BaseModel):
+    id: int
+    user_id: Optional[int] = None
+    user_name: Optional[str] = None
+    phone_number: str
+    license_plate: Optional[str] = None
+    slot_id: int
+    slot_code: Optional[str] = None
+    status: BookingStatus
+    session_status: Optional[SessionStatus] = None
+    created_at: UtcDatetime
+    expires_at: UtcDatetime
+    time_in: Optional[UtcDatetime] = None
+    time_out: Optional[UtcDatetime] = None
+    total_fee: Optional[int] = None
+
+
+class AdminBookingListResponse(BaseModel):
+    total: int
+    items: list[AdminBookingItem]
 
 
 class BookingVerifyRequest(BaseModel):
@@ -95,12 +129,12 @@ class ParkingSessionResponse(BaseModel):
     booking_id: Optional[int] = None
     slot_id: Optional[int] = None
     status: SessionStatus
-    authorized_until: Optional[datetime] = None
-    time_in: Optional[datetime] = None
-    exit_requested_at: Optional[datetime] = None
-    paid_at: Optional[datetime] = None
-    time_out: Optional[datetime] = None
-    total_fee: int
+    authorized_until: Optional[UtcDatetime] = None
+    time_in: Optional[UtcDatetime] = None
+    exit_requested_at: Optional[UtcDatetime] = None
+    paid_at: Optional[UtcDatetime] = None
+    time_out: Optional[UtcDatetime] = None
+    total_fee: int = 0
     payment_status: PaymentStatus
     guard_confirmed: bool
     issued_by: Optional[int] = None
@@ -112,7 +146,6 @@ class ParkingSessionResponse(BaseModel):
 class PaymentConfirmRequest(BaseModel):
     session_id: int = Field(gt=0)
     guard_note: Optional[str] = Field("Thanh toán tiền mặt tại quầy", max_length=255)
-
 
 
 class OccupancyEvent(BaseModel):
@@ -127,6 +160,11 @@ class UserRegisterRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=120)
     phone: str = Field(..., min_length=9, max_length=20)
     password: str = Field(..., min_length=6, max_length=128)
+
+
+class UserProfileUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    phone: Optional[str] = Field(None, min_length=1, max_length=30)
 
 
 class AdminCreateUserRequest(BaseModel):
@@ -163,7 +201,7 @@ class UserResponse(BaseModel):
     phone: str
     role: Literal["user", "guard", "admin"]
     is_active: bool = True
-    created_at: Optional[datetime] = None
+    created_at: Optional[UtcDatetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -174,11 +212,10 @@ class AuthResponse(BaseModel):
     user: UserResponse
 
 
-
 # ---------------- GATE EVENTS (nhật ký) ----------------
 class GateEventResponse(BaseModel):
     id: int
-    created_at: datetime
+    created_at: UtcDatetime
     actor_id: Optional[int] = None
     actor_name: Optional[str] = None
     source: str

@@ -41,6 +41,7 @@ Bài kiểm thử chạy mã ARM trong tệp ELF, mô phỏng ngoại vi và ph�
 ### Kiểm tra trên mô hình
 
 - Thẻ 7 hoặc 10 byte từng lưu UID bị cắt còn 8 ký tự cần đăng ký lại bằng UID đầy đủ.
-- Mở trang Check-in, chọn QR hoặc chờ thẻ vãng lai rồi quẹt thẻ rảnh. LCD phải hiện `DA NHAN THE`. Đầu đọc nghỉ 2,1 giây sau mỗi lần đọc để tránh khoảng lọc trùng 2 giây mặc định của backend.
-- Quẹt vào, di chuyển xe tới slot và kiểm tra đèn. Cảm biến xác nhận có xe ở mức ≤ 6 cm và hết xe ở mức ≥ 8 cm sau 3 lần đo liên tiếp.
-- Đưa xe ra khỏi slot, quẹt ra và kiểm tra số tiền. Xác nhận thu tiền, đợi barrier đóng sau 4 giây rồi quẹt lại trong 3 phút. Ba lần đầu được mở lại, lần thứ tư phải nhận `DENY`.
+- Mở trang Check-in và kiểm tra kết nối realtime. Nếu khách đặt trước thì quét QR. Quẹt thẻ rảnh hoặc thẻ mới, kiểm tra LCD hiện `MOI QUA CONG`, servo mở và trang Check-in hiện giờ vào của phiên. Nhấc thẻ khỏi đầu đọc và đợi barrier đóng sau 4 giây. Đầu đọc nghỉ 2,1 giây để tránh trùng UID trong 2 giây.
+- Sau khi vào, di chuyển xe tới slot và kiểm tra đèn. Cảm biến xác nhận có xe ở mức ≤ 6 cm và hết xe ở mức ≥ 8 cm sau 3 lần đo liên tiếp.
+- Đưa xe ra khỏi slot và quẹt lại cùng thẻ. Kiểm tra servo mở lần hai, màn hình Check-in hiện giờ ra trên cùng mã phiên và trang Thanh toán hiện phí. Thu tiền xong, cổng không mở thêm lần nữa.
+- Nếu servo không quay, kiểm tra log ST-Link có `[RX <- ESP32] Nhan lenh: OPEN_GATE` và `[BARRIER] Mo barrier` ở mỗi lần quẹt. Nếu có cả hai, kiểm tra dây tín hiệu PB4, nguồn 5 V và GND chung. Nếu không có lệnh, kiểm tra MQTT và đường UART từ ESP32.

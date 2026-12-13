@@ -255,39 +255,18 @@ interface RfidActivityLog {
         </p>
       }
 
-      <!-- Trạng thái tự nhận thẻ từ đầu đọc RFID -->
-      <div
-        class="rfid-live-bar"
-        [class.has-card]="!!lastScannedUid()"
-        role="status"
-        aria-live="polite"
-      >
+      <div class="rfid-live-bar" role="status" aria-live="polite">
         <div class="rfid-live-left">
           <i class="pi pi-id-card"></i>
-          @if (lastScannedUid(); as uid) {
+          @if (websocketService.status() === 'CONNECTED') {
             <span>
-              Thẻ RFID vừa quẹt:
-              <strong class="rfid-uid-chip">{{ uid }}</strong>
-              — Đã tự động điền sẵn (không cần chọn tay).
+              <strong>Quẹt lần đầu để vào, quẹt lại cùng thẻ để ra.</strong>
+              Mỗi lượt hợp lệ sẽ gửi lệnh mở cổng. Nếu khách đã đặt chỗ, hãy quét QR trước khi quẹt thẻ.
             </span>
           } @else {
-            <span>
-              <strong>Chế độ tự nhận thẻ RFID đang bật:</strong>
-              Quét QR xong rồi quẹt thẻ (hoặc bật "Chờ quẹt thẻ vãng lai") để tự cấp ngay,
-              hoặc quẹt thẻ trước để tự điền sẵn UID.
-            </span>
+            <span>Chờ kết nối trạm trước khi quẹt thẻ mới.</span>
           }
         </div>
-        @if (lastScannedUid()) {
-          <button
-            type="button"
-            class="clear-uid-btn"
-            aria-label="Xóa thẻ vừa quẹt"
-            (click)="clearScannedCard()"
-          >
-            Đổi thẻ khác
-          </button>
-        }
       </div>
 
       <div class="checkin-layout">
@@ -320,17 +299,16 @@ interface RfidActivityLog {
           <div class="manual-section">
 
             <label for="booking-card">
-              Thẻ RFID (tự điền khi quẹt hoặc chọn thủ công)
+              Thẻ RFID để cấp thủ công
             </label>
 
             <select
               id="booking-card"
               class="control-input"
-              [class.auto-filled]="!!selectedBookingCard && selectedBookingCard === lastScannedUid()"
               [(ngModel)]="selectedBookingCard"
               [disabled]="saving()"
             >
-              <option value="">Tự nhận khi quẹt thẻ / Chọn thủ công</option>
+              <option value="">Chọn thẻ để cấp thủ công</option>
 
               @for (card of availableCards(); track card.id) {
                 <option [value]="card.card_uid">
@@ -371,7 +349,7 @@ interface RfidActivityLog {
           </div>
 
           <p class="helper-text">
-            Sau khi cấp thẻ, khách cần quẹt RFID
+            Nếu cấp thẻ thủ công, khách cần quẹt RFID
             tại cổng IN để vào bãi.
           </p>
 
@@ -382,48 +360,10 @@ interface RfidActivityLog {
 
           <h2>Khách vãng lai</h2>
 
-          <div
-            class="walkin-mode-box"
-            [class.active]="walkInWaitMode()"
-          >
-            <div class="walkin-mode-header">
-              <i class="pi pi-wifi"></i>
-              <strong>
-                {{
-                  walkInWaitMode()
-                    ? 'Đang chờ quẹt thẻ vãng lai tại đầu đọc IN'
-                    : 'Cấp thẻ nhanh bằng đầu đọc RFID'
-                }}
-              </strong>
-            </div>
-
-            <p class="walkin-mode-desc">
-              {{
-                walkInWaitMode()
-                  ? 'Hãy quẹt 1 thẻ trắng/rảnh lên đầu đọc cổng IN. Hệ thống sẽ tự động đăng ký (nếu thẻ mới) và cấp ngay cho khách vãng lai.'
-                  : 'Bật chế độ chờ quẹt thẻ để tự động cấp thẻ ngay khi bảo vệ quẹt thẻ lên đầu đọc cổng IN.'
-              }}
-            </p>
-
-            <button
-              type="button"
-              class="walkin-toggle-btn"
-              [class.active]="walkInWaitMode()"
-              [disabled]="saving() || !slotsReady() || availableSlots().length === 0"
-              (click)="toggleWalkInWaitMode()"
-            >
-              <i
-                class="pi"
-                [class.pi-stop-circle]="walkInWaitMode()"
-                [class.pi-bolt]="!walkInWaitMode()"
-              ></i>
-              {{
-                walkInWaitMode()
-                  ? 'Hủy chờ quẹt thẻ vãng lai'
-                  : 'Chờ quẹt thẻ vãng lai'
-              }}
-            </button>
-          </div>
+          <p class="helper-text">
+            Để trống mã QR rồi quẹt thẻ mới hoặc thẻ rảnh. Hệ thống sẽ tạo phiên ngay
+            tại vị trí đã chọn hoặc tự tìm chỗ trống.
+          </p>
 
           <div class="manual-section">
 
@@ -454,17 +394,16 @@ interface RfidActivityLog {
           <div class="manual-section">
 
             <label for="walkin-card">
-              Thẻ RFID (tự điền khi quẹt hoặc chọn thủ công)
+              Thẻ RFID để cấp thủ công
             </label>
 
             <select
               id="walkin-card"
               class="control-input"
-              [class.auto-filled]="!!selectedWalkInCard && selectedWalkInCard === lastScannedUid()"
               [(ngModel)]="selectedWalkInCard"
               [disabled]="saving()"
             >
-              <option value="">Tự nhận khi quẹt thẻ / Chọn thủ công</option>
+              <option value="">Chọn thẻ để cấp thủ công</option>
 
               @for (card of availableCards(); track card.id) {
                 <option [value]="card.card_uid">
@@ -498,7 +437,7 @@ interface RfidActivityLog {
           </div>
 
           <p class="helper-text">
-            Backend sẽ kiểm tra và giữ slot trước khi khách quẹt thẻ lần kế tiếp tại cổng IN để mở barrier.
+            Cấp thủ công sẽ giữ chỗ cho khách đến khi quẹt thẻ để vào bãi.
           </p>
 
         </section>
@@ -641,6 +580,7 @@ interface RfidActivityLog {
                 <th>Slot</th>
                 <th>Trạng thái</th>
                 <th>Thời gian vào</th>
+                <th>Thời gian ra</th>
               </tr>
             </thead>
 
@@ -670,19 +610,21 @@ interface RfidActivityLog {
                       class="session-status"
                       [attr.data-status]="session.status"
                     >
-                      {{ getStatusLabel(session.status) }}
+                      {{ session.time_out && session.status === 'PAYMENT_PENDING'
+                        ? 'Đã ra · Chờ thu phí' : getStatusLabel(session.status) }}
                     </span>
                   </td>
 
                   <td>
                     {{ formatDate(session.time_in) }}
                   </td>
+                  <td>{{ session.time_in && session.time_out ? formatDate(session.time_out) : '—' }}</td>
                 </tr>
 
               } @empty {
 
                 <tr>
-                  <td colspan="6" class="empty-message">
+                  <td colspan="7" class="empty-message">
                     Chưa có dữ liệu phiên gửi xe.
                   </td>
                 </tr>
@@ -1116,61 +1058,6 @@ interface RfidActivityLog {
       border-radius: 4px;
     }
 
-    .walkin-mode-box {
-      margin-top: 16px;
-      padding: 16px;
-      border: 2px dashed #b9c1ca;
-      border-radius: 8px;
-      background: #f8fafc;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .walkin-mode-box.active {
-      border-style: solid;
-      border-color: #28734f;
-      background: #ecfdf3;
-    }
-
-    .walkin-mode-header {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      color: #263445;
-    }
-
-    .walkin-mode-box.active .walkin-mode-header {
-      color: #166534;
-    }
-
-    .walkin-mode-desc {
-      margin: 0;
-      font-size: 12px;
-      color: #596572;
-      line-height: 1.5;
-    }
-
-    .walkin-toggle-btn {
-      align-self: flex-start;
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      min-height: 40px;
-      padding: 0 16px;
-      border: none;
-      border-radius: 7px;
-      background: #354555;
-      color: white;
-      font-size: 12px;
-      font-weight: 600;
-    }
-
-    .walkin-toggle-btn.active {
-      background: #b42318;
-    }
-
     .override-panel {
       border-color: #fed7aa;
       background: #fffdf9;
@@ -1255,12 +1142,6 @@ interface RfidActivityLog {
       line-height: 1.5;
     }
 
-    .rfid-live-bar.has-card {
-      border-color: #34d399;
-      background: #ecfdf5;
-      color: #065f46;
-    }
-
     .rfid-live-left {
       display: flex;
       align-items: center;
@@ -1270,36 +1151,6 @@ interface RfidActivityLog {
     .rfid-live-left i {
       font-size: 18px;
       flex-shrink: 0;
-    }
-
-    .rfid-uid-chip {
-      display: inline-block;
-      padding: 2px 8px;
-      margin: 0 4px;
-      border-radius: 5px;
-      background: #065f46;
-      color: #ffffff;
-      font-family: monospace;
-      font-size: 13px;
-      letter-spacing: 0.5px;
-    }
-
-    .clear-uid-btn {
-      padding: 6px 12px;
-      border: 1px solid #6ee7b7;
-      border-radius: 6px;
-      background: #ffffff;
-      color: #065f46;
-      font-size: 12px;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-
-    .control-input.auto-filled {
-      border-color: #10b981;
-      background: #f0fdf4;
-      font-weight: 600;
-      color: #065f46;
     }
 
     @media (max-width: 760px) {
@@ -1357,10 +1208,6 @@ export class CheckInComponent implements OnInit {
   readonly lastRealtimeUpdate =
     signal<string | null>(null);
 
-  readonly walkInWaitMode = signal(false);
-
-  readonly lastScannedUid = signal('');
-
   readonly issueBanner = signal('');
 
   readonly recentRfidLogs = signal<RfidActivityLog[]>([]);
@@ -1375,13 +1222,23 @@ export class CheckInComponent implements OnInit {
   // FORM DATA
   // ==========================
 
-  qrToken = '';
+  private qrValue = '';
+  get qrToken(): string { return this.qrValue; }
+  set qrToken(value: string) {
+    this.qrValue = value;
+    this.sendIssueMode(true);
+  }
 
   selectedBookingCard = '';
 
   selectedWalkInCard = '';
 
-  selectedSlotId: number | null = null;
+  private slotValue: number | null = null;
+  get selectedSlotId(): number | null { return this.slotValue; }
+  set selectedSlotId(value: number | null) {
+    this.slotValue = value;
+    this.sendIssueMode(true);
+  }
 
   newCardUid = '';
 
@@ -1463,33 +1320,13 @@ export class CheckInComponent implements OnInit {
   }
 
   private sendIssueMode(enabled: boolean): void {
+    const qr = enabled ? this.qrToken.trim() : '';
     this.websocketService.send({
       type: 'ISSUE_MODE',
-      enabled
+      enabled,
+      qr_token: qr,
+      slot_id: enabled && !qr ? this.selectedSlotId : null
     });
-  }
-
-  clearScannedCard(): void {
-    const uid = this.lastScannedUid();
-    this.lastScannedUid.set('');
-    if (this.selectedBookingCard === uid) {
-      this.selectedBookingCard = '';
-    }
-    if (this.selectedWalkInCard === uid) {
-      this.selectedWalkInCard = '';
-    }
-  }
-
-  toggleWalkInWaitMode(): void {
-    const nextState = !this.walkInWaitMode();
-    this.walkInWaitMode.set(nextState);
-    if (nextState) {
-      this.showMessage(
-        'Đã bật chế độ chờ quẹt thẻ vãng lai. Quẹt thẻ tại đầu đọc cổng IN để tự cấp.'
-      );
-    } else {
-      this.message.set('');
-    }
   }
 
   // ==========================
@@ -1697,88 +1534,36 @@ export class CheckInComponent implements OnInit {
     }
 
     const action = event.action ?? 'ISSUE_CANDIDATE';
-
-    if (action === 'BLOCKED') {
-      this.appendRfidLog(cardUid, action, 'Thẻ đã bị khóa');
-      this.showMessage(`Thẻ ${cardUid} đã bị khóa.`, true);
+    this.issueBanner.set('');
+    if (action === 'BLOCKED' || action === 'DENIED') {
+      const reason = event.reason || (action === 'BLOCKED' ? 'Thẻ đã bị khóa' : 'Thẻ bị từ chối');
+      this.appendRfidLog(cardUid, action, reason);
+      this.showMessage(`Thẻ ${cardUid} · ${reason}`, true);
       return;
     }
 
-    if (action === 'DENIED') {
-      this.appendRfidLog(cardUid, action, 'Thẻ bị từ chối tại cổng');
-      this.showMessage(`Thẻ ${cardUid} bị từ chối.`, true);
-      return;
-    }
-
-    if (action === 'EXIT_REOPEN') {
-      this.appendRfidLog(
-        cardUid,
-        action,
-        'Mở lại cổng ra trong cửa sổ sau thanh toán'
-      );
+    if (action === 'ISSUE_CANDIDATE') {
+      this.appendRfidLog(cardUid, action, 'Chỉ nhận UID, chưa ghi nhận xe vào');
+      this.showMessage('Máy chủ chưa hỗ trợ quẹt thẻ trực tiếp. Hãy cấp thẻ thủ công.', true);
       this.requestRefresh();
       return;
     }
 
-    if (action === 'GATE_FLOW') {
-      this.appendRfidLog(cardUid, action, 'Quẹt thẻ vào/ra theo luồng cổng');
-      this.requestRefresh();
-      return;
+    if (event.issued) {
+      this.qrValue = '';
+      this.slotValue = null;
+      this.sendIssueMode(true);
     }
 
-    // action === 'ISSUE_CANDIDATE' (hoặc BE cũ không gửi action)
-    if (event.newly_registered) {
-      this.ensureCardInLocalList(cardUid);
-    }
-
-    if (this.saving()) {
-      this.showMessage(
-        `Đã nhận thẻ ${cardUid} trong lúc đang xử lý giao dịch khác. Vui lòng thử lại sau.`,
-        true
-      );
-      return;
-    }
-
-    const pendingQr = this.qrToken.trim();
-    if (pendingQr) {
-      this.appendRfidLog(cardUid, action, 'Tự động gán thẻ cho mã QR đặt trước');
-      this.verifyBooking(cardUid, true);
-      return;
-    }
-
-    if (this.walkInWaitMode()) {
-      this.appendRfidLog(cardUid, action, 'Tự động cấp thẻ cho khách vãng lai');
-      this.createWalkIn(cardUid, true);
-      return;
-    }
-
-    this.ensureCardInLocalList(cardUid);
-    this.lastScannedUid.set(cardUid);
-    this.selectedBookingCard = cardUid;
-    this.selectedWalkInCard = cardUid;
-    this.appendRfidLog(cardUid, action, 'Đã tự điền vào biểu mẫu cấp thẻ');
-    this.showMessage(
-      `Đã nhận thẻ ${cardUid}${event.newly_registered ? ' (vừa tự đăng ký vào kho)' : ''}, hãy quét QR hoặc bấm cấp thẻ.`
-    );
-    if (event.newly_registered) {
-      this.requestRefresh();
-    }
-  }
-
-  private ensureCardInLocalList(cardUid: string): void {
-    const exists = this.cards().some(c => c.card_uid === cardUid);
-    if (!exists) {
-      this.cards.update(cards => [
-        {
-          id: -Date.now(),
-          card_uid: cardUid,
-          status: 'ACTIVE',
-          is_temporary: true
-        },
-        ...cards
-      ]);
-      this.cardsReady.set(true);
-    }
+    const direction = action === 'EXIT_REOPEN' ? 'Mở lại cổng ra'
+      : event.gate === 'OUT' ? 'Xe ra · Chờ thu phí' : 'Xe vào';
+    const command = event.command_sent === true
+      ? 'Đã gửi lệnh mở cổng'
+      : 'Chưa xác nhận gửi lệnh. Kiểm tra kết nối và barrier trước khi quẹt tiếp';
+    const text = `${direction} · Phiên #${event.session_id} · ${this.getSlotCode(event.slot_id)} · ${command}`;
+    this.appendRfidLog(cardUid, event.gate ?? action, text);
+    this.showMessage(`${cardUid} · ${text}`, event.command_sent !== true);
+    this.requestRefresh();
   }
 
   // ==========================
@@ -2033,16 +1818,15 @@ export class CheckInComponent implements OnInit {
   // VERIFY BOOKING
   // ==========================
 
-  verifyBooking(overrideCardUid?: string, autoFromRfid = false): void {
+  verifyBooking(): void {
 
-    if (!autoFromRfid && !this.canIssueCard()) return;
-    if (autoFromRfid && this.saving()) return;
+    if (!this.canIssueCard()) return;
 
     // QR Token phân biệt chữ hoa và chữ thường
 
     const token = this.qrToken.trim();
 
-    const cardUid = (overrideCardUid ?? this.selectedBookingCard).trim().toUpperCase();
+    const cardUid = this.selectedBookingCard.trim().toUpperCase();
 
     if (!token || !cardUid) {
 
@@ -2055,26 +1839,24 @@ export class CheckInComponent implements OnInit {
 
     }
 
-    if (!autoFromRfid) {
-      const cardAvailable =
-        this.availableCards().some(
-          card => card.card_uid === cardUid
-        );
+    const cardAvailable =
+      this.availableCards().some(
+        card => card.card_uid === cardUid
+      );
 
-      if (!cardAvailable) {
+    if (!cardAvailable) {
 
-        this.showMessage(
-          'Thẻ RFID không còn khả dụng.',
-          true
-        );
+      this.showMessage(
+        'Thẻ RFID không còn khả dụng.',
+        true
+      );
 
-        this.selectedBookingCard = '';
+      this.selectedBookingCard = '';
 
-        this.loadData();
+      this.loadData();
 
-        return;
+      return;
 
-      }
     }
 
     this.saving.set(true);
@@ -2116,8 +1898,6 @@ export class CheckInComponent implements OnInit {
 
         this.selectedBookingCard = '';
 
-        this.lastScannedUid.set('');
-
       },
 
       error: err => {
@@ -2151,12 +1931,11 @@ export class CheckInComponent implements OnInit {
   // CREATE WALK-IN
   // ==========================
 
-  createWalkIn(overrideCardUid?: string, autoFromRfid = false): void {
+  createWalkIn(): void {
 
-    if (!autoFromRfid && !this.canCreateWalkIn()) return;
-    if (autoFromRfid && this.saving()) return;
+    if (!this.canCreateWalkIn()) return;
 
-    const cardUid = (overrideCardUid ?? this.selectedWalkInCard).trim().toUpperCase();
+    const cardUid = this.selectedWalkInCard.trim().toUpperCase();
 
     const slotId = this.selectedSlotId;
 
@@ -2171,26 +1950,24 @@ export class CheckInComponent implements OnInit {
 
     }
 
-    if (!autoFromRfid) {
-      const cardAvailable =
-        this.availableCards().some(
-          card => card.card_uid === cardUid
-        );
+    const cardAvailable =
+      this.availableCards().some(
+        card => card.card_uid === cardUid
+      );
 
-      if (!cardAvailable) {
+    if (!cardAvailable) {
 
-        this.showMessage(
-          'Thẻ RFID không còn khả dụng.',
-          true
-        );
+      this.showMessage(
+        'Thẻ RFID không còn khả dụng.',
+        true
+      );
 
-        this.selectedWalkInCard = '';
+      this.selectedWalkInCard = '';
 
-        this.loadData();
+      this.loadData();
 
-        return;
+      return;
 
-      }
     }
 
     if (
@@ -2252,10 +2029,6 @@ export class CheckInComponent implements OnInit {
         this.selectedWalkInCard = '';
 
         this.selectedSlotId = null;
-
-        this.walkInWaitMode.set(false);
-
-        this.lastScannedUid.set('');
 
       },
 

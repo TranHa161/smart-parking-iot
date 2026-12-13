@@ -61,11 +61,13 @@ async def test_booked_vehicle_full_flow(db):
     assert repeated['exit_requested_at'] == quote['exit_requested_at']
     assert repeated['total_fee'] == quote['total_fee']
     async with db() as session:
-        assert (await session.get(ParkingSession, sid)).time_out is None
+        assert (await session.get(ParkingSession, sid)).time_out is not None
+    assert quote["command_sent"] and not repeated["command_sent"]
+    assert mqtt_service.publish_barrier_command.call_count == 2
     paid = await confirm_payment(sid, 'Đã thu tiền')
-    assert paid['command_sent']
+    assert not paid['command_sent']
     assert paid['status'] == 'EXITED'
-    assert paid['card_released'] is True
+    assert paid['card_released'] is False
     assert paid['duplicate'] is False
     dup_pay = await confirm_payment(sid)
     assert dup_pay['duplicate'] is True
@@ -327,10 +329,14 @@ async def test_esp32_stm32_gateway_text_protocol(db, monkeypatch):
     async with db() as session:
         assert (await session.get(Slot, 1)).status == SlotStatus.OCCUPIED
 
-    # 5. Khách quẹt RFID:CARD1 lần nữa trên STM32 -> tự nhận diện cổng OUT và phát FEE:<total_fee> xuống LCD
+    # 5. Khách quẹt RFID:CARD1 lần nữa trên STM32 -> tự nhận diện cổng OUT và mở barrier OUT
     down_mock.reset_mock()
     await mqtt_service._handle_gateway_text('parking/gate/up', 'RFID:CARD1')
-    down_mock.assert_called_once_with('FEE:10000')
+    down_mock.assert_not_called()
+    assert mqtt_service.publish_barrier_command.call_count == 2
+    mqtt_service.publish_barrier_command.assert_called_with(gate='OUT', action='OPEN', duration_seconds=5)
+    async with db() as session:
+        assert (await session.get(Slot, 1)).status == SlotStatus.OCCUPIED
 
     # 6. Kiểm tra Settings tự chuẩn hóa DATABASE_URL và alias MQTT từ docker-compose.yml
     cfg = Settings(

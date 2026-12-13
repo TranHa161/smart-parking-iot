@@ -1,5 +1,6 @@
 """Comprehensive tests for BE-A (A1-A10) and BE-B (B1-B7) per docs/task-split-2026-12-10.md."""
 import asyncio
+import json
 import time
 from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
@@ -7,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy import func, select
 
-from app.api.websocket import PUBLIC_EVENTS, ws_manager
+from app.api.websocket import IssueTarget, PUBLIC_EVENTS, ws_manager
 from app.core.config import settings
 from app.core.security import create_access_token, hash_password
 from app.core.time import utc_now
@@ -60,6 +61,131 @@ async def _seed_users(db):
         }
 
 
+async def test_two_physical_swipes_one_persistent_session_and_two_open_commands(client, db, monkeypatch):
+    tokens = await _seed_users(db)
+    uid = "A473C441"
+    staff = object()
+    ws_manager.staff.append(staff)
+    ws_manager.set_issue_mode(staff, True, IssueTarget(tokens["objs"]["guard"].id))
+    # Exercise the real text downlink, not the fixture's barrier mock.
+    monkeypatch.setattr(mqtt_service, "publish_barrier_command",
+                        MQTTService.publish_barrier_command.__get__(mqtt_service))
+    monkeypatch.setattr(mqtt_service, "publish_led_command",
+                        MQTTService.publish_led_command.__get__(mqtt_service))
+    wire = Mock(return_value=True)
+    monkeypatch.setattr(mqtt_service, "_send_gateway_down_now", wire)
+
+    async def sessions():
+        response = await client.get("/api/gate/sessions", headers=tokens["guard"])
+        assert response.status_code == 200
+        return response.json()
+
+    try:
+        await mqtt_service._handle_gateway_text("parking/gate/up", "RFID:a473c441")
+        await mqtt_service._handle_gateway_text("parking/gate/up", "RFID:" + uid)
+        first, = await sessions()
+        assert first["status"] == "PARKING" and first["card_uid"] == uid
+        assert first["time_in"] and not first["time_out"]
+        assert first["issued_by"] == tokens["objs"]["guard"].id
+        assert [c.args[0] for c in wire.call_args_list] == ["OPEN_GATE", "RESERVE:1"]
+
+        mqtt_service._recent_rfid_swipes[uid] -= settings.RFID_DEDUP_SECONDS + 5
+        await mqtt_service._handle_gateway_text("parking/gate/up", "RFID:" + uid)
+        second, = await sessions()
+        assert second["id"] == first["id"] and second["time_in"] == first["time_in"]
+        assert second["time_out"] == second["exit_requested_at"] >= first["time_in"]
+        assert second["status"] == "PAYMENT_PENDING" and second["payment_status"] == "UNPAID"
+        assert second["total_fee"] == settings.HOURLY_RATE
+        assert [c.args[0] for c in wire.call_args_list] == [
+            "OPEN_GATE", "RESERVE:1", "OPEN_GATE", "CANCEL:1",
+        ]
+        scans = [c.args[1] for c in ws_manager.broadcast.call_args_list if c.args[0] == "RFID_SCANNED"]
+        assert [(s["gate"], s["session_id"]) for s in scans] == [("IN", first["id"]), ("OUT", first["id"])]
+        # The same UID can enter again before collection. Payment must not free it twice.
+        await handle_gateway_rfid_swipe(uid, issue_mode=True)
+        wire.reset_mock()
+        await confirm_payment(first["id"])
+        wire.assert_not_called()
+        new, old = await sessions()
+        assert new["status"] == "PARKING" and old["status"] == "EXITED"
+        assert old["time_out"] == second["time_out"]
+        async with db() as s:
+            assert (await s.scalar(select(RfidCard).where(RfidCard.card_uid == uid))).status == "IN_USE"
+            assert (await s.get(Slot, 1)).status == SlotStatus.RESERVED
+            entries = (await s.scalars(select(GateEvent.event_type).where(
+                GateEvent.session_id == first["id"]).order_by(GateEvent.id))).all()
+            assert entries == ["WALK_IN_ISSUED", "ENTRY", "EXIT_REQUESTED", "VEHICLE_EXITED", "PAYMENT_CONFIRMED"]
+    finally:
+        ws_manager.disconnect(staff)
+
+
+async def test_reader_respects_booking_slot_capacity_and_conflicting_tabs(db, monkeypatch):
+    monkeypatch.setattr(mqtt_service, "publish_gateway_down", Mock(return_value=True))
+    booking = await create_booking("0912345678", 2)
+    for target in [IssueTarget(qr_token="invalid"), IssueTarget(slot_id=2), IssueTarget(conflict=True)]:
+        denied = await handle_gateway_rfid_swipe("NEW", issue_mode=True, target=target)
+        assert denied["device_command"] == "DENY"
+    mqtt_service.publish_barrier_command.assert_not_called()
+    qr = IssueTarget(qr_token=booking["qr_code_token"])
+    entry = await handle_gateway_rfid_swipe("NEW", issue_mode=True, target=qr)
+    assert entry["newly_registered"] and entry["slot_id"] == 2 and entry["device_command"] == "OPEN_GATE"
+    assert (await handle_gateway_rfid_swipe("CARD1", issue_mode=True, target=qr))["action"] == "DENIED"
+    walk = await handle_gateway_rfid_swipe("CARD1", issue_mode=True, target=IssueTarget(slot_id=1))
+    assert walk["slot_id"] == 1 and walk["gate"] == "IN"
+    assert (await handle_gateway_rfid_swipe("CARD2", issue_mode=True))["device_command"] == "DENY"
+    assert mqtt_service.publish_barrier_command.call_count == 2
+    async with db() as s:
+        assert (await s.get(Booking, booking["id"])).status == BookingStatus.CHECKED_IN
+        assert (await s.get(ParkingSession, entry["session_id"])).booking_id == booking["id"]
+        assert await s.scalar(select(func.count()).select_from(ParkingSession)) == 2
+
+
+async def test_staff_websocket_selects_slot_and_disarms_on_disconnect(db):
+    from fastapi import WebSocketDisconnect
+    from app.main import staff_websocket_endpoint
+
+    guard = (await _seed_users(db))["objs"]["guard"]
+    socket = AsyncMock()
+    messages = iter([
+        {"type": "ISSUE_MODE", "enabled": True, "slot_id": 2},
+        {"type": "ISSUE_MODE", "enabled": False},
+        {"type": "ISSUE_MODE", "enabled": True, "qr_token": "QrCase"},
+    ])
+
+    async def receive():
+        message = next(messages, None)
+        if message is None:
+            assert ws_manager.issue_target == IssueTarget(guard.id, "QrCase")
+            raise WebSocketDisconnect()
+        if not message["enabled"]:
+            await mqtt_service._handle_gateway_text("parking/gate/up", "RFID:A473C441")
+            async with db() as s:
+                row = (await s.scalars(select(ParkingSession))).one()
+                assert row.slot_id == 2 and row.issued_by == guard.id
+        if message.get("qr_token"):
+            assert not ws_manager.is_issue_mode_active
+        return json.dumps(message)
+
+    socket.receive_text.side_effect = receive
+    await staff_websocket_endpoint(socket, create_access_token(guard))
+    assert ws_manager.issue_target is None
+    mqtt_service.publish_barrier_command.assert_called_once_with(gate="IN", action="OPEN", duration_seconds=5)
+
+
+async def test_legacy_unpaid_session_with_no_exit_still_opens_at_collection(db):
+    issued = await assign_walk_in("CARD1", 1)
+    async with db.begin() as s:
+        parking = await s.get(ParkingSession, issued["session_id"])
+        parking.status = SessionStatus.PAYMENT_PENDING
+        parking.time_in = utc_now() - timedelta(minutes=30)
+        parking.exit_requested_at = utc_now()
+        parking.total_fee = 10000
+        (await s.get(RfidCard, 1)).status = "IN_USE"
+    result = await confirm_payment(issued["session_id"])
+    assert result["card_released"] and result["command_sent"]
+    mqtt_service.publish_barrier_command.assert_called_once_with(gate="OUT", action="OPEN", duration_seconds=5)
+
+
 # ------------------------------------------------------------------ A1 (N1)
 async def test_a1_confirm_payment_closes_session_and_releases_resources(client, db):
     tokens = await _seed_users(db)
@@ -83,8 +209,8 @@ async def test_a1_confirm_payment_closes_session_and_releases_resources(client, 
         "session_id": sid,
         "total_fee": settings.HOURLY_RATE,
         "status": "EXITED",
-        "card_released": True,
-        "command_sent": True,
+        "card_released": False,
+        "command_sent": False,
     }
 
     # Card is immediately ACTIVE in /gate/cards and slot is AVAILABLE
@@ -117,14 +243,14 @@ async def test_a2_exit_reopen_grace_window_and_limit(db, monkeypatch):
 
     # Swipe 1, 2, 3 within 3 minutes -> EXIT_REOPEN -> OPEN_GATE
     for attempt in range(1, 4):
-        res = await handle_gateway_rfid_swipe("CARD1", issue_mode=True)
+        res = await handle_gateway_rfid_swipe("CARD1", issue_mode=False)
         assert res["action"] == "EXIT_REOPEN"
         assert res["device_command"] == "OPEN_GATE"
         assert mqtt_service.publish_barrier_command.call_count == attempt
 
-    # 4th swipe within 3 minutes -> exceeds EXIT_REOPEN_MAX -> DENY (even if issue_mode is ON)
+    # 4th swipe within 3 minutes -> exceeds EXIT_REOPEN_MAX -> DENY
     down_mock.reset_mock()
-    res4 = await handle_gateway_rfid_swipe("CARD1", issue_mode=True)
+    res4 = await handle_gateway_rfid_swipe("CARD1", issue_mode=False)
     assert res4["action"] == "DENIED"
     assert res4["device_command"] == "DENY"
     down_mock.assert_called_once_with("DENY")
@@ -151,8 +277,8 @@ async def test_a2_exit_reopen_grace_window_and_limit(db, monkeypatch):
     down_mock.assert_called_once_with("DENY")
 
 
-# ------------------------------------------------------------------ A3 (Issue Mode & 5 actions)
-async def test_a3_issue_mode_all_five_actions_and_staff_only_ws(db, monkeypatch):
+# ------------------------------------------------------------------ A3 (Issue Mode)
+async def test_a3_issue_mode_and_staff_only_ws(db, monkeypatch):
     down_mock = Mock(return_value=True)
     monkeypatch.setattr(mqtt_service, "publish_gateway_down", down_mock)
 
@@ -176,40 +302,31 @@ async def test_a3_issue_mode_all_five_actions_and_staff_only_ws(db, monkeypatch)
     async with db() as s:
         assert await s.scalar(select(RfidCard).where(RfidCard.card_uid == "BRANDNEW99")) is None
 
-    # 3. ISSUE_CANDIDATE when issue_mode ON: unknown card auto-registered -> SCAN_OK
+    # 3. A new card and an idle registered card both enter on the first scan.
     down_mock.reset_mock()
     r_new = await handle_gateway_rfid_swipe("BRANDNEW99", issue_mode=True)
-    assert r_new["action"] == "ISSUE_CANDIDATE"
-    assert r_new["card_status"] == "ACTIVE"
+    assert r_new["action"] == "GATE_FLOW"
+    assert r_new["card_status"] == "IN_USE"
     assert r_new["newly_registered"] is True
-    assert r_new["device_command"] == "SCAN_OK"
-    down_mock.assert_called_once_with("SCAN_OK")
-
-    # Existing idle ACTIVE card with issue_mode ON -> ISSUE_CANDIDATE (newly_registered=False) -> SCAN_OK
-    down_mock.reset_mock()
+    assert r_new["device_command"] == "OPEN_GATE"
     r_existing = await handle_gateway_rfid_swipe("CARD2", issue_mode=True)
-    assert r_existing["action"] == "ISSUE_CANDIDATE"
     assert r_existing["newly_registered"] is False
-    assert r_existing["device_command"] == "SCAN_OK"
-    down_mock.assert_called_once_with("SCAN_OK")
+    assert r_existing["gate"] == "IN"
+    assert r_existing["device_command"] == "OPEN_GATE"
 
-    # 4. GATE_FLOW: assigned card enters -> OPEN_GATE, then exits -> FEE:...
-    await assign_walk_in("CARD2", 2)
-    r_in = await handle_gateway_rfid_swipe("CARD2", issue_mode=True)
-    assert r_in["action"] == "GATE_FLOW"
-    assert r_in["device_command"] == "OPEN_GATE"
-
-    down_mock.reset_mock()
-    r_out = await handle_gateway_rfid_swipe("CARD2", issue_mode=True)
+    # 4. Exit works even if the guard has left Check-in.
+    r_out = await handle_gateway_rfid_swipe("CARD2")
     assert r_out["action"] == "GATE_FLOW"
-    assert r_out["device_command"] == f"FEE:{settings.HOURLY_RATE}"
-    down_mock.assert_called_once_with(f"FEE:{settings.HOURLY_RATE}")
+    assert r_out["gate"] == "OUT"
+    assert r_out["device_command"] == "OPEN_GATE"
+    assert r_out["session_id"] == r_existing["session_id"]
+    assert mqtt_service.publish_barrier_command.call_count == 3
+    down_mock.assert_not_called()
 
-    # 5. EXIT_REOPEN after payment
-    async with db() as s:
-        sid = (await s.scalar(select(ParkingSession.id).where(ParkingSession.card_uid == "CARD2")))
-    await confirm_payment(sid)
-    r_reopen = await handle_gateway_rfid_swipe("CARD2", issue_mode=True)
+    # 5. A payment does not move the servo. Outside Check-in the grace window still works.
+    await confirm_payment(r_out["session_id"])
+    assert mqtt_service.publish_barrier_command.call_count == 3
+    r_reopen = await handle_gateway_rfid_swipe("CARD2")
     assert r_reopen["action"] == "EXIT_REOPEN"
     assert r_reopen["device_command"] == "OPEN_GATE"
 

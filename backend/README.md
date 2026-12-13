@@ -35,12 +35,13 @@ Container backend đợi PostgreSQL khỏe, chạy `alembic upgrade head` rồi 
 ## Quy tắc nghiệp vụ (Hợp đồng 0.1)
 
 - `PENDING`: giữ slot và QR trong `BOOKING_EXPIRATION_MINUTES` (mặc định 15 phút).
-- Quét QR đúng hạn (hoặc cấp thẻ vãng lai): chuyển thẻ `ACTIVE → ASSIGNED`, phiên ở `AUTHORIZED`, có `ENTRY_AUTHORIZATION_MINUTES` (15 phút) để quẹt vào.
-- **Quẹt lần 1 = vào (`IN`)**: phiên chuyển `PARKING`, thẻ `IN_USE`, ghi `time_in`, gửi `OPEN_GATE`.
-- **Quẹt lần 2 = ra (`OUT`)**: chốt phí làm tròn lên theo giờ (tối thiểu 1 giờ, `HOURLY_RATE` mặc định 10.000 VND), phiên chuyển `PAYMENT_PENDING`, gửi `FEE:<số tiền>` xuống LCD.
-- **Bảo vệ xác nhận thanh toán (`POST /api/gate/payment/confirm`)**: kết thúc phiên luôn trong cùng transaction (`EXITED`, ghi `paid_at` và `time_out`), trả thẻ về `ACTIVE` (trừ khi `BLOCKED`), giải phóng slot (`sync_slot`), ghi cả `PAYMENT_CONFIRMED` và `VEHICLE_EXITED`, rồi gửi `OPEN_GATE`.
-- **Khoảng ân hạn mở lại cổng**: nếu xe chưa kịp qua cổng sau khi trả tiền, quẹt lại trong vòng `EXIT_REOPEN_WINDOW_MINUTES` (3 phút), tối đa `EXIT_REOPEN_MAX` (3 lần), backend gửi `OPEN_GATE` và ghi `EXIT_REOPEN`, không tính thêm tiền. Quá giới hạn gửi `DENY`.
-- **Chế độ cấp thẻ qua WebSocket `/ws/staff`**: trang Check-in gửi `{"type":"ISSUE_MODE","enabled":true}`. Khi bật, quẹt thẻ `ACTIVE` rảnh hoặc thẻ lạ (tự đăng ký `ACTIVE`) sẽ nhận `SCAN_OK` và phát sự kiện `RFID_SCANNED` (`action="ISSUE_CANDIDATE"`) chỉ trên `/ws/staff`.
+
+1. Khi trang Check-in của bảo vệ kết nối `/ws/staff`, quẹt thẻ rảnh hoặc thẻ mới để vào. Nếu có mã QR thì xác thực và dùng đúng chỗ đặt. Nếu không có QR thì dùng vị trí đã chọn hoặc tìm chỗ trống cho khách vãng lai. Thẻ bị khóa, QR sai hoặc hết chỗ đều nhận `DENY`.
+2. **Lần 1 (IN)** tạo phiên hoặc dùng phiên `AUTHORIZED` đã cấp thủ công. Lưu `PARKING`, `time_in`, thẻ `IN_USE` và nhật ký `ENTRY` trong cùng transaction. Sau commit gửi `OPEN_GATE`.
+3. **Lần 2 (OUT)** quẹt lại cùng UID, kể cả khi đã rời trang Check-in. Lưu `time_out`, chốt phí, ghi `EXIT_REQUESTED` và `VEHICLE_EXITED`, trả thẻ về `ACTIVE` và gửi `OPEN_GATE`. Vị trí có xe theo cảm biến vẫn là `OCCUPIED`. Phiên đã có giờ ra và còn chờ thu tiền mang trạng thái `PAYMENT_PENDING` / `UNPAID`. Xem phí trên web.
+4. **Thu tiền** theo mã phiên, ghi `paid_at`, chuyển `EXITED` / `PAID`. Giữ nguyên giờ ra và trạng thái thẻ hiện tại, không mở lại cổng. Phiên cũ chưa có giờ ra vẫn được đóng và mở cổng khi xác nhận thanh toán.
+5. Khi đang mở Check-in, lần quẹt tiếp theo của thẻ rảnh bắt đầu lượt mới. Ngoài Check-in, thẻ rảnh vừa thanh toán có thể mở lại cổng ra trong 3 phút, tối đa 3 lần. Ngoài trường hợp này, cần cấp thẻ trước để vào nếu không có trạm Check-in kết nối.
+
 - **Mọi thời gian API trả ra** đều là ISO 8601 UTC có hậu tố `Z` (ví dụ `2026-12-10T02:00:00Z`).
 - API chỉ đọc (`GET /api/slots`, `GET /api/bookings/{id}`, `GET /api/bookings/me`, `GET /api/config`) không mở transaction ghi hay khóa `parking_control`.
 

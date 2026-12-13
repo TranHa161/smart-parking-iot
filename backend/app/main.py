@@ -13,7 +13,7 @@ from app.models.models import Slot, SlotStatus, User, UserRole
 from app.services import parking_state
 from app.services.mqtt_service import mqtt_service
 from app.services.scheduler import start_booking_expiration_scheduler
-from app.api.websocket import ws_manager
+from app.api.websocket import IssueTarget, ws_manager
 from app.api import routes_auth, routes_booking, routes_config, routes_gate, routes_reports, routes_slots
 
 # Cấu hình logging
@@ -209,6 +209,17 @@ async def staff_websocket_endpoint(
                 and msg.get("type") == "ISSUE_MODE"
                 and isinstance(msg.get("enabled"), bool)
             ):
-                ws_manager.set_issue_mode(websocket, msg["enabled"])
+                token_value = msg.get("qr_token", "")
+                slot_id = msg.get("slot_id")
+                if not isinstance(token_value, str) or (
+                    slot_id is not None and (type(slot_id) is not int or not 0 < slot_id <= 2147483647)
+                ):
+                    ws_manager.set_issue_mode(websocket, False)
+                    continue
+                ws_manager.set_issue_mode(
+                    websocket, msg["enabled"], IssueTarget(user.id, token_value.strip(), slot_id)
+                )
     except WebSocketDisconnect:
+        pass
+    finally:
         ws_manager.disconnect(websocket)

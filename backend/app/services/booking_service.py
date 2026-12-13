@@ -266,24 +266,32 @@ async def cancel_booking(booking_id: int, user_id: int, is_staff: bool = False):
     return result
 
 
+async def pending_booking_slot(db, qr_code_token: str):
+    booking = await db.scalar(select(Booking).where(Booking.qr_code_token == qr_code_token))
+    if not booking:
+        raise HTTPException(404, "Mã QR không hợp lệ")
+    if booking.status == BookingStatus.EXPIRED:
+        raise HTTPException(410, "Mã QR đã hết hạn")
+    if booking.status != BookingStatus.PENDING:
+        raise HTTPException(409, "QR đã được sử dụng hoặc lượt đặt đã hủy")
+    slot = await db.get(Slot, booking.slot_id)
+    if not slot or slot.physical_occupied:
+        raise HTTPException(409, "Slot đang có xe, bảo vệ cần kiểm tra")
+    return booking, slot
+
+
 async def verify_booking_and_assign_rfid(qr_code_token: str, rfid_card_uid: str, actor_id: int | None = None):
     events = []
     error = None
     result = None
     async with state_transaction() as db:
         await expire_holds(db, events)
-        booking = await db.scalar(select(Booking).where(Booking.qr_code_token == qr_code_token))
-        if not booking:
-            error = HTTPException(404, "Mã QR không hợp lệ")
-        elif booking.status == BookingStatus.EXPIRED:
-            error = HTTPException(410, "Mã QR đã hết hạn")
-        elif booking.status != BookingStatus.PENDING:
-            error = HTTPException(409, "QR đã được sử dụng hoặc lượt đặt đã hủy")
+        try:
+            booking, slot = await pending_booking_slot(db, qr_code_token)
+        except HTTPException as exc:
+            error = exc
         else:
             card = await get_assignable_card(db, rfid_card_uid)
-            slot = await db.get(Slot, booking.slot_id)
-            if slot.physical_occupied:
-                raise HTTPException(409, "Slot đang có xe; bảo vệ cần kiểm tra")
             booking.status = BookingStatus.VERIFIED
             card.status = "ASSIGNED"
             parking = ParkingSession(

@@ -426,6 +426,9 @@ export class WebsocketService implements OnDestroy {
   send(
     payload: WebSocketOutgoingMessage | Record<string, unknown>
   ): boolean {
+    if (payload.type === 'ISSUE_MODE' && this.channel !== 'staff') {
+      return false;
+    }
     if (this.socket?.readyState !== WebSocket.OPEN) {
       return false;
     }

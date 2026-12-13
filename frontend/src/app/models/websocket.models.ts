@@ -100,6 +100,12 @@ export interface RfidScannedData {
   card_status?: string;
   newly_registered?: boolean;
   action?: RfidScanAction;
+  gate?: GateDirection;
+  session_id?: number | null;
+  slot_id?: number | null;
+  issued?: boolean;
+  command_sent?: boolean;
+  reason?: string | null;
 }
 
 export interface GateDeniedData {
@@ -197,6 +203,8 @@ export interface WebSocketMessage {
 export interface WebSocketIssueModeMessage {
   type: 'ISSUE_MODE';
   enabled: boolean;
+  qr_token?: string;
+  slot_id?: number | null;
 }
 
 export type WebSocketOutgoingMessage =

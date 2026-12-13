@@ -31,7 +31,10 @@ class Board:
         self.distance = 999
         # USART1 base on STM32F401. No board initialization or GPIO access.
         cpu.mem_write(self.addr["huart1"], struct.pack("<I", 0x40011000))
-        for name in ("HAL_UART_Receive_IT", "HAL_GPIO_WritePin", "Servo_SetPulseUs", "LCD_Show"):
+        # Simulate TIM3 registers so Servo_SetPulseUs actually writes to CCR1.
+        cpu.mem_map(0x40000000, 4096)
+        cpu.mem_write(self.addr["htim3"], struct.pack("<I", 0x40000400))
+        for name in ("HAL_UART_Receive_IT", "HAL_GPIO_WritePin", "LCD_Show"):
             self.stub(name, lambda *_: 0)
         self.stub("HAL_GetTick", lambda *_: self.now)
         self.stub("HAL_UART_Transmit", self.transmit)
@@ -76,6 +79,9 @@ class Board:
     def read(self, name, size=1):
         return self.cpu.mem_read(self.addr[name], size)
 
+    def servo_pulse(self):
+        return int.from_bytes(self.cpu.mem_read(0x40000400 + 0x34, 4), "little")
+
     def receive(self, text):
         for char in text.encode():
             self.cpu.mem_write(self.addr["rx_byte"], bytes([char]))
@@ -100,6 +106,18 @@ class Board:
 
 
 def check(path):
+    board = Board(path)
+    for direction in ("IN", "OUT"):
+        board.swipe(bytes.fromhex("A473C441"))
+        board.receive("OPEN_GATE\n")
+        board.call("Task_Command")
+        assert board.servo_pulse() == 1500, direction
+        board.call("Task_Barrier", board.now + 3999)
+        assert board.servo_pulse() == 1500, direction
+        board.now += 4000
+        board.call("Task_Barrier")
+        assert board.servo_pulse() == 1000, direction
+
     board = Board(path)
     burst = ["RESERVE:1", "RESERVE:2", "CANCEL:1", "OPEN_GATE", "SYNC"]
     board.receive("\r\n".join(burst) + "\n")

@@ -16,12 +16,13 @@ Ngày chốt: 10/12/2026. Tài liệu gốc: [review-2026-12-09.md](review-2026-
 
 ### 0.1. Quy ước luồng thẻ (không có cảm biến ở cổng)
 
-1. Bảo vệ cấp thẻ cho khách: thẻ chuyển `ACTIVE → ASSIGNED`, phiên ở trạng thái `AUTHORIZED`.
-2. **Quẹt lần 1 = vào**: phiên chuyển `PARKING`, thẻ `IN_USE`, mở cổng.
-3. **Quẹt lần 2 = ra**: phiên chuyển `PAYMENT_PENDING`, mạch hiện số tiền. Quẹt lại khi chưa trả thì hiện lại số tiền.
-4. Bảo vệ xác nhận thanh toán: **kết thúc phiên luôn** (phiên `EXITED`, có `paid_at` và `time_out`), thẻ về `ACTIVE`, slot được trả, mở cổng.
-5. Quẹt lại trong vòng **3 phút** sau khi trả tiền thì **mở lại cổng**, tối đa **3 lần**, không tính thêm tiền. Quá giới hạn thì gửi `DENY`.
-6. Trạng thái `PAID` không còn được tạo mới. Chỉ còn ở dữ liệu cũ.
+Cập nhật ngày 13/12/2026 cho đầu đọc duy nhất. Quy tắc dưới đây thay thế các tiêu chí cấp thẻ và mở cổng cũ ở phần phân công.
+
+1. Khi trang Check-in của bảo vệ kết nối `/ws/staff`, quẹt thẻ rảnh hoặc thẻ mới để vào. Nếu có mã QR thì xác thực và dùng đúng chỗ đặt. Nếu không có QR thì dùng vị trí đã chọn hoặc tìm chỗ trống cho khách vãng lai. Thẻ bị khóa, QR sai hoặc hết chỗ đều nhận `DENY`.
+2. **Lần 1 (IN)** tạo phiên hoặc dùng phiên `AUTHORIZED` đã cấp thủ công. Lưu `PARKING`, `time_in`, thẻ `IN_USE` và nhật ký `ENTRY` trong cùng transaction. Sau commit gửi `OPEN_GATE`.
+3. **Lần 2 (OUT)** quẹt lại cùng UID, kể cả khi đã rời trang Check-in. Lưu `time_out`, chốt phí, ghi `EXIT_REQUESTED` và `VEHICLE_EXITED`, trả thẻ về `ACTIVE` và gửi `OPEN_GATE`. Vị trí có xe theo cảm biến vẫn là `OCCUPIED`. Phiên đã có giờ ra và còn chờ thu tiền mang trạng thái `PAYMENT_PENDING` / `UNPAID`. Xem phí trên web.
+4. **Thu tiền** theo mã phiên, ghi `paid_at`, chuyển `EXITED` / `PAID`. Giữ nguyên giờ ra và trạng thái thẻ hiện tại, không mở lại cổng. Phiên cũ chưa có giờ ra vẫn được đóng và mở cổng khi xác nhận thanh toán.
+5. Khi đang mở Check-in, lần quẹt tiếp theo của thẻ rảnh bắt đầu lượt mới. Ngoài Check-in, thẻ rảnh vừa thanh toán có thể mở lại cổng ra trong 3 phút, tối đa 3 lần. Ngoài trường hợp này, cần cấp thẻ trước để vào nếu không có trạm Check-in kết nối.
 
 ### 0.2. Giao thức giữa server và mạch
 
@@ -51,7 +52,7 @@ Topic `parking/gate/status`: `online` / `offline` (Last Will). Giữ nguyên.
 
 Quy tắc bắt buộc:
 
-- **Với mỗi `RFID:` nhận được, backend gửi đúng một phản hồi** trong số `OPEN_GATE`, `DENY`, `FEE:<x>`, `SCAN_OK`. Không bao giờ im lặng.
+- Mỗi lần quẹt hợp lệ sau lọc trùng nhận `OPEN_GATE`, lần bị từ chối nhận `DENY`. Mạch vẫn hiểu `FEE` và `SCAN_OK` để tương thích bản cũ.
 - Firmware: nhận bất kỳ phản hồi nào trong 4 lệnh trên thì thoát trạng thái chờ. Chỉ báo "SERVER TIMEOUT" khi quá 5 giây không có phản hồi.
 - Firmware gặp lệnh không biết thì bỏ qua (firmware hiện tại đã làm vậy).
 - Backend gửi các lệnh xuống **cách nhau ít nhất 150 ms**, `OPEN_GATE` được ưu tiên lên đầu hàng đợi. Lý do: firmware cũ chỉ giữ được một lệnh chờ (F3).
@@ -67,10 +68,10 @@ Response:
 
 ```json
 { "success": true, "duplicate": false, "session_id": 12, "total_fee": 10000,
-  "status": "EXITED", "card_released": true, "command_sent": true }
+  "status": "EXITED", "card_released": false, "command_sent": false }
 ```
 
-Gọi lại với phiên đã `EXITED` thì trả `duplicate: true`, `command_sent: false`, không mở cổng.
+Thẻ đã trả và cổng đã nhận yêu cầu mở từ lúc quẹt OUT. Hai cờ trên phản ánh thao tác của riêng lần xác nhận thu tiền. Gọi lại với phiên đã `EXITED` thì trả `duplicate: true`, `command_sent: false`, không mở cổng.
 
 **b) `GET /config`** (mới, công khai)
 
@@ -112,28 +113,28 @@ Mọi trường thời gian backend trả về đều là ISO 8601 có `Z`, ví 
 **Kênh `/ws/staff`, từ client lên server (mới):**
 
 ```json
-{ "type": "ISSUE_MODE", "enabled": true }
+{ "type": "ISSUE_MODE", "enabled": true, "qr_token": "", "slot_id": null }
 ```
 
-Trang Check-in gửi `enabled: true` khi mở trang, mỗi lần kết nối lại, và `false` khi rời trang. Server bỏ qua các bản tin khác.
+Trang Check-in gửi `enabled: true` khi mở trang, mỗi lần kết nối lại, và `false` khi rời trang. Gửi lại khi thay đổi QR hoặc vị trí. QR có ưu tiên cao hơn vị trí chọn thủ công. Máy chủ chỉ giữ lựa chọn trên kết nối staff, từ chối cấp mới khi các trạm đang chọn khác nhau. Sau khi nhận `issued: true`, trang xóa lựa chọn.
 
 **Sự kiện `RFID_SCANNED`** (sửa). **Chỉ** phát trên `/ws/staff`, không còn trên kênh công khai. Mỗi lần quẹt từ mạch phát đúng một sự kiện:
 
 ```json
 { "event": "RFID_SCANNED", "data": {
-  "card_uid": "A1B2C3D4", "card_status": "ACTIVE", "newly_registered": false,
-  "action": "ISSUE_CANDIDATE" } }
+  "card_uid": "A1B2C3D4", "card_status": "IN_USE", "newly_registered": false,
+  "action": "GATE_FLOW", "gate": "IN", "session_id": 12, "slot_id": 1,
+  "issued": true, "reason": null, "command_sent": true } }
 ```
 
 | `action` | Khi nào | Phản hồi xuống mạch |
 |---|---|---|
-| `ISSUE_CANDIDATE` | Chế độ cấp thẻ bật, thẻ `ACTIVE` và rảnh (kể cả thẻ vừa tự đăng ký, khi đó `newly_registered: true`) | `SCAN_OK` |
-| `EXIT_REOPEN` | Mở lại cổng trong vòng 3 phút sau khi trả tiền | `OPEN_GATE` |
-| `GATE_FLOW` | Thẻ đang có phiên, xử lý vào/ra bình thường | `OPEN_GATE` hoặc `FEE:x` |
+| `EXIT_REOPEN` | Mở lại cổng ngoài Check-in trong vòng 3 phút sau khi trả tiền | `OPEN_GATE` |
+| `GATE_FLOW` | Vào hoặc ra, kể cả cấp thẻ và vào trong một lần quẹt | `OPEN_GATE` |
 | `BLOCKED` | Thẻ bị khóa | `DENY` |
 | `DENIED` | Mọi trường hợp bị từ chối còn lại | `DENY` |
 
-Thứ tự kiểm tra: `BLOCKED` → `GATE_FLOW` → `EXIT_REOPEN` → `ISSUE_CANDIDATE` → `DENIED`.
+Thứ tự kiểm tra là thẻ khóa, phiên đang hoạt động, cấp và vào tại Check-in, quyền mở lại ngoài Check-in, cuối cùng là từ chối.
 
 Các sự kiện khác giữ nguyên tên và dữ liệu.
 
@@ -163,9 +164,9 @@ Các sự kiện khác giữ nguyên tên và dữ liệu.
 
 | Việc | Mã | Làm gì | Xong khi |
 |---|---|---|---|
-| A1 | N1 | `confirm_payment` kết thúc phiên trong cùng transaction (mục 0.1 bước 4, response theo 0.3a). Migration 004 đóng các phiên đang `PAID` (`time_out = paid_at`, `EXITED`, thẻ về `ACTIVE`) | Thu tiền xong: thẻ xuất hiện lại trong `/gate/cards` với `ACTIVE`, slot về `AVAILABLE`, khách đặt chỗ mới được |
-| A2 | N2 | Mở lại cổng trong 3 phút, tối đa 3 lần (đếm sự kiện `EXIT_REOPEN` trong `gate_events`). Thêm `EXIT_REOPEN` vào `GateEventType`. Quy tắc "mỗi `RFID:` có đúng một phản hồi" | Test: trả tiền, quẹt lại → `OPEN_GATE`. Quẹt lần thứ 4, hoặc sau 3 phút → `DENY` |
-| A3 | Mục 1 review | Chế độ cấp thẻ theo từng kết nối `/ws/staff` (0.4). Thẻ lạ được tự đăng ký khi chế độ cấp thẻ bật. Phát `RFID_SCANNED` theo bảng ở 0.4. Bỏ `RFID_SCANNED` khỏi `PUBLIC_EVENTS` | Test đủ 5 giá trị `action` |
+| A1 | N1 | `confirm_payment` kết thúc phiên trong cùng transaction (mục 0.1 bước 4, response theo 0.3a). Migration 004 đóng các phiên đang `PAID` (`time_out = paid_at`, `EXITED`, thẻ về `ACTIVE`) | OUT trả thẻ và chỗ nếu cảm biến trống. Thu tiền sau đó giữ nguyên giờ ra và không ảnh hưởng phiên mới |
+| A2 | N2 | Khi không có trang Check-in kết nối, mở lại cổng trong 3 phút, tối đa 3 lần (đếm sự kiện `EXIT_REOPEN` trong `gate_events`). Thêm `EXIT_REOPEN` vào `GateEventType`. Quy tắc "mỗi `RFID:` có đúng một phản hồi" | Test: trả tiền, quẹt lại → `OPEN_GATE`. Quẹt lần thứ 4, hoặc sau 3 phút → `DENY` |
+| A3 | Mục 1 review | Chế độ cấp thẻ theo từng kết nối `/ws/staff` (0.4). Thẻ lạ được tự đăng ký khi chế độ cấp thẻ bật. Phát `RFID_SCANNED` theo bảng ở 0.4. Bỏ `RFID_SCANNED` khỏi `PUBLIC_EVENTS` | Kiểm tra 4 giá trị `action` cùng hai chiều IN và OUT |
 | A4 | F3 (tạm) | Hàng đợi lệnh gửi xuống trong `publish_gateway_down`: cách nhau ≥ 150 ms, `OPEN_GATE` ưu tiên. Chạy bằng task asyncio, không chặn request | Gửi 5 lệnh liền nhau: lệnh `OPEN_GATE` ra đầu tiên, các lệnh cách nhau ≥ 150 ms |
 | A5 | N4 | `dispatch` chỉ gửi lệnh LED khi `status` của slot thực sự thay đổi | Cập nhật khoảng cách không sinh lệnh `RESERVE`/`CANCEL` |
 | A6 | N5, N9, N3 | Cột `slots.hw_index` (migration 004 gán theo thứ tự `id`, duy nhất). Lệnh LED, `SLOTS`, `RESERVE`/`CANCEL` đều dùng `hw_index`. `POST /slots` theo 0.3e. `GET /slots` chỉ đọc, không mở transaction ghi | Tạo slot có `hw_index = 4` khi `SLOT_COUNT = 3` → 422 |
@@ -197,8 +198,8 @@ Các sự kiện khác giữ nguyên tên và dữ liệu.
 | FA1 | U11 | Gõ lại toàn bộ chuỗi tiếng Việt trong `qr-scanner.component.ts`, lưu UTF-8 | Không còn ký tự `?` thay chữ |
 | FA2 | U12 | Dùng `jsqr` (đọc từ canvas) khi trình duyệt không có `BarcodeDetector`, kể cả cho "Đọc mã QR từ ảnh". Thông báo lỗi riêng cho: không phải HTTPS/localhost, `NotAllowedError`, `NotFoundError`, `NotReadableError`. Thêm test cho trường hợp không có `BarcodeDetector` | Quét được QR trên Chrome/Edge Windows và Firefox |
 | FA3 | U15 | Nút "Mở cổng IN/OUT thủ công" ở trang Check-in. Hộp nhập lý do (≥ 3 ký tự) và xác nhận, gọi `POST /gate/barrier/override` | Gửi được lệnh, có thông báo kết quả |
-| FA4 | Mục 1 review | `websocket.service` thêm hàm `send()`. Trang Check-in gửi `ISSUE_MODE` (0.4). Xử lý `RFID_SCANNED` theo `action`: `ISSUE_CANDIDATE` → tự cấp theo đích đang chọn (ô QR có mã → `/bookings/verify`; đã bấm nút mới "Chờ quẹt thẻ vãng lai" → `/gate/walk-ins`; chưa có đích → chỉ điền UID và hiện hướng dẫn); `BLOCKED`/`DENIED` → hiện thông báo; `EXIT_REOPEN`/`GATE_FLOW` → chỉ ghi vào nhật ký trên trang. Giữ nguyên các nút cấp thẻ thủ công | Quẹt thẻ khi ô QR có mã → tự cấp, hiện "Đã cấp thẻ… cho Slot N" |
-| FA5 | U2, U21 | Trang Thanh toán: đọc response mới (0.3a), báo "Đã thu tiền, đã mở cổng, thẻ đã thu hồi". Chỉ khóa "cần đối soát" khi lỗi mạng, hết thời gian chờ hoặc 5xx; lỗi 4xx thì hiện thông báo và tải lại. Nút "Xác nhận xe ra" ở trang Phiên gửi xe chỉ hiện với phiên `PAID` cũ | Thu tiền xong, phiên hiện `EXITED` |
+| FA4 | Mục 1 review | Trang Check-in gửi `ISSUE_MODE` kèm lựa chọn theo mục 0.4. Backend xử lý quẹt thẻ. Giao diện hiển thị kết quả, lý do từ chối và tải lại danh sách phiên. Giữ nút cấp thủ công | Quẹt thẻ rảnh tạo phiên với giờ vào, quẹt lại hiển thị giờ ra trên cùng dòng |
+| FA5 | U2, U21 | Trang Thanh toán đọc response theo mục 0.3a. Nếu đã có giờ ra, chỉ báo kết quả thu tiền. Chỉ khóa "cần đối soát" khi lỗi mạng, hết thời gian chờ hoặc 5xx; lỗi 4xx thì hiện thông báo và tải lại. Nút "Xác nhận xe ra" ở trang Phiên gửi xe chỉ hiện với phiên `PAID` cũ | Thu tiền xong, phiên hiện `EXITED` |
 | FA6 | U17 | WebSocket kết nối lại không giới hạn số lần, tối đa 30 giây giữa 2 lần. Kết nối lại ngay khi có sự kiện `online` hoặc `visibilitychange`. Trang Check-in hiện banner lớn khi mất realtime | Tắt backend 5 phút rồi bật lại: trang tự kết nối lại, không cần tải lại trang |
 | FA7 | U10, U7 (phần của mình) | Ở các trang của gói này: chỉ polling khi WebSocket không `CONNECTED`; thay `window.confirm` bằng `ConfirmDialog` của PrimeNG | — |
 
@@ -240,6 +241,6 @@ Các sự kiện khác giữ nguyên tên và dữ liệu.
 
 1. Từng gói tự test bằng test tự động và simulator (A9). Không cần mạch.
 2. Merge theo thứ tự tùy ý: các gói không sửa trùng file, và mục 0.6 bảo đảm chạy được dù bên kia chưa merge.
-3. Một buổi test chung với mạch thật sau khi BE-A merge, theo kịch bản ở mục 0.1: cấp thẻ bằng cách quẹt → vào → ra → trả tiền → để barrier đóng → quẹt lại trong 3 phút.
+3. Kiểm tra trên mạch theo mục 0.1. Quẹt vào, nhấc thẻ, đợi barrier đóng rồi quẹt ra. Kiểm tra cùng mã phiên có đủ hai mốc thời gian. Thu tiền và kiểm tra cổng không mở thêm.
 4. Sau khi W2 (F3) đã nạp vào mạch, có thể giảm khoảng cách 150 ms ở A4 xuống, nhưng không bắt buộc.
 5. Sau khi A7 đã deploy, bật `APP_SLOTS_WITH_DISTANCE = 1` (W5) và nạp lại STM32.

@@ -310,6 +310,7 @@ import {
               <th>Đặt chỗ</th>
               <th>Slot</th>
               <th>Giờ vào</th>
+              <th>Giờ ra</th>
               <th>Thời gian gửi</th>
               <th>Phí gửi xe</th>
               <th>Trạng thái</th>
@@ -346,6 +347,8 @@ import {
                   {{ formatDate(session.time_in) }}
                 </td>
 
+                <td>{{ session.time_in && session.time_out ? formatDate(session.time_out) : '—' }}</td>
+
                 <td>
                   {{ getDuration(session) }}
                 </td>
@@ -365,7 +368,8 @@ import {
                     class="status"
                     [attr.data-status]="session.status"
                   >
-                    {{ getStatusLabel(session.status) }}
+                    {{ session.time_out && session.status === 'PAYMENT_PENDING'
+                      ? 'Đã ra · Chờ thu phí' : getStatusLabel(session.status) }}
                   </span>
 
                 </td>
@@ -440,7 +444,7 @@ import {
 
               <tr>
 
-                <td colspan="9" class="empty-message">
+                <td colspan="10" class="empty-message">
 
                   {{
                     loading()
@@ -1654,42 +1658,13 @@ export class ParkingSessionsComponent implements OnInit {
 
           );
 
-        } else if (gate === 'IN') {
-
-          if (response.command_sent === true) {
-
-            this.showMessage(
-
-              'Backend đã gửi lệnh mở barrier IN. ' +
-
-              'Cần kiểm tra thiết bị thực tế.'
-
-            );
-
-          } else {
-
-            this.showMessage(
-
-              'Cần kiểm tra trạng thái phiên ' +
-
-              'và kết nối barrier IN.',
-
-              true
-
-            );
-
-          }
-
         } else {
-
           this.showMessage(
-
-            'Backend đã phản hồi yêu cầu RFID OUT. ' +
-
-            'Kiểm tra phí và trạng thái phiên.'
-
+            response.command_sent
+              ? `Đã gửi lệnh mở cổng ${gate}. Kiểm tra barrier thực tế.`
+              : `Kiểm tra trạng thái phiên và kết nối barrier ${gate}.`,
+            !response.command_sent
           );
-
         }
 
       },

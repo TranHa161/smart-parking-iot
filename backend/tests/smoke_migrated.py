@@ -73,7 +73,7 @@ async def main():
                 )
                 assert response.status_code == 200, response.text
 
-            # N1: confirm_payment closes session immediately & releases card
+            # The OUT swipe already released the card and opened the barrier.
             pay1 = await client.post(
                 '/api/gate/payment/confirm',
                 headers=guard_headers,
@@ -81,7 +81,8 @@ async def main():
             )
             assert pay1.status_code == 200, pay1.text
             assert pay1.json()['status'] == 'EXITED'
-            assert pay1.json()['card_released'] is True
+            assert pay1.json()['card_released'] is False
+            assert pay1.json()['command_sent'] is False
             assert pay1.json()['duplicate'] is False
 
             pay2 = await client.post(

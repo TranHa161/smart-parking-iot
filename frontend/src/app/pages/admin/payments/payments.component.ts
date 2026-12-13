@@ -523,8 +523,11 @@ type PaymentTab =
             </label>
 
             <p class="helper-text">
-              Xác nhận thanh toán sẽ gửi lệnh mở barrier OUT,
-              kết thúc phiên gửi xe và thu hồi thẻ RFID về kho.
+              @if (session.time_out) {
+                Xe đã quẹt ra. Xác nhận thu tiền chỉ cập nhật thanh toán, cổng sẽ không mở lại.
+              } @else {
+                Phiên cũ chưa có giờ ra. Xác nhận thu tiền sẽ gửi lệnh mở cổng ra và thu hồi thẻ.
+              }
             </p>
 
             <div class="modal-actions">
@@ -2058,9 +2061,7 @@ export class PaymentsComponent implements OnInit {
 
             'Phiên đã được ghi nhận thanh toán trước đó. ' +
 
-            'Không thu tiền lần nữa. ' +
-
-            'Kiểm tra trạng thái barrier OUT.'
+            'Không thu tiền lần nữa.'
 
           );
 
@@ -2086,6 +2087,11 @@ export class PaymentsComponent implements OnInit {
 
         }
 
+        if (current.time_out) {
+          this.showMessage(`Đã ghi nhận thu tiền cho phiên #${current.id}.`);
+          return;
+        }
+
         const cardReleasedText =
           response.card_released === false
             ? ''
@@ -2094,7 +2100,7 @@ export class PaymentsComponent implements OnInit {
         if (response.command_sent === true) {
 
           this.showMessage(
-            `Đã thu tiền, đã mở cổng OUT${cardReleasedText}.`
+            `Đã thu tiền và gửi lệnh mở cổng OUT${cardReleasedText}.`
           );
 
         } else {

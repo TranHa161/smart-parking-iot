@@ -675,7 +675,8 @@ class MQTTService:
             logger.info("Bỏ qua lần quẹt RFID trùng lặp trong %.1fs: %s", settings.RFID_DEDUP_SECONDS, card_uid)
             return None
 
-        return await handle_gateway_rfid_swipe(card_uid, issue_mode=ws_manager.is_issue_mode_active)
+        target = ws_manager.issue_target
+        return await handle_gateway_rfid_swipe(card_uid, issue_mode=target is not None, target=target)
 
     def _has_gateway_transport(self) -> bool:
         if self.client and self.is_connected:
@@ -734,7 +735,8 @@ class MQTTService:
         if self.client and self.is_connected:
             info = self.client.publish(topic, payload, qos=1)
             logger.info(f"Đã phát MQTT tới [{topic}]: {payload}")
-            return info.rc == mqtt.MQTT_ERR_SUCCESS
+            # OPEN_GATE on gate/down controls the real reader, barrier_cmd is for the simulator.
+            return down_sent if action == "OPEN" else info.rc == mqtt.MQTT_ERR_SUCCESS
         logger.info(f"[Offline Mode] Lệnh Barrier được tạo: {payload}")
         return down_sent
 

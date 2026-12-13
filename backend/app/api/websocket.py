@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from fastapi import WebSocket
 from typing import Any
 import json
@@ -20,6 +21,14 @@ def _public_view(data: Any) -> Any:
     return data
 
 
+@dataclass(frozen=True)
+class IssueTarget:
+    actor_id: int | None = None
+    qr_token: str = field(default="", repr=False)
+    slot_id: int | None = None
+    conflict: bool = False
+
+
 class ConnectionManager:
     """Hai nhóm kết nối: public (/ws/parking) và staff (/ws/staff, đã xác thực guard/admin).
 
@@ -29,7 +38,7 @@ class ConnectionManager:
     def __init__(self):
         self.public: list[WebSocket] = []
         self.staff: list[WebSocket] = []
-        self.issue_mode_clients: set[WebSocket] = set()
+        self.issue_mode_clients: dict[WebSocket, IssueTarget] = {}
 
     @property
     def active_connections(self) -> list[WebSocket]:
@@ -39,12 +48,20 @@ class ConnectionManager:
     def is_issue_mode_active(self) -> bool:
         return len(self.issue_mode_clients) > 0
 
-    def set_issue_mode(self, websocket: WebSocket, enabled: bool):
+    def set_issue_mode(self, websocket: WebSocket, enabled: bool, target: IssueTarget = IssueTarget()):
         if enabled and websocket in self.staff:
-            self.issue_mode_clients.add(websocket)
+            self.issue_mode_clients[websocket] = target
         else:
-            self.issue_mode_clients.discard(websocket)
-        logger.info("ISSUE_MODE updated: active_clients=%d", len(self.issue_mode_clients))
+            self.issue_mode_clients.pop(websocket, None)
+
+    @property
+    def issue_target(self) -> IssueTarget | None:
+        # One reader for the lot. An idle tab must not override a QR or a chosen slot.
+        targets = list(self.issue_mode_clients.values())
+        selected = {t for t in targets if t.qr_token or t.slot_id is not None}
+        if len(selected) > 1:
+            return IssueTarget(conflict=True)
+        return next(iter(selected), targets[-1] if targets else None)
 
     async def connect(self, websocket: WebSocket, staff: bool = False):
         await websocket.accept()
@@ -53,7 +70,7 @@ class ConnectionManager:
                     "staff" if staff else "public", len(self.public), len(self.staff))
 
     def disconnect(self, websocket: WebSocket):
-        self.issue_mode_clients.discard(websocket)
+        self.issue_mode_clients.pop(websocket, None)
         for group in (self.public, self.staff):
             if websocket in group:
                 group.remove(websocket)

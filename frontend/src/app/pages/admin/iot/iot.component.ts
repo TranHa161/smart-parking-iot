@@ -118,31 +118,32 @@ const EVENT_GROUPS: Record<Exclude<EventFilter, 'all'>, string[]> = {
         <h2>Cảm biến</h2>
         <div class="sensors">
           @for (slot of slots(); track slot.id) {
-            <article class="sensor" [attr.data-status]="slot.status">
+            <article class="sensor" [class.occupied]="slot.status === 'OCCUPIED'">
               <header>
                 <strong>{{ slot.code }}</strong>
-                <span class="badge">{{ getSlotStatusLabel(slot.status) }}</span>
+                <span class="badge">{{ slot.status === 'OCCUPIED' ? 'Có xe' : 'Không có xe' }}</span>
               </header>
+              <small>{{ slot.sensor_id || 'Chưa gán cảm biến' }} · Kênh {{ slot.hw_index ?? '—' }}</small>
               @if (hasDistance(slot)) {
                 <p class="distance">{{ formatDistance(slot.distance_cm) }}</p>
+                <div class="bar" aria-hidden="true">
+                  <i [style.left.%]="barPosition(slot.distance_cm)"></i>
+                </div>
               } @else {
                 <p class="distance none">Chưa có số đo</p>
               }
-              <div class="bar" [class.empty]="!hasDistance(slot)" aria-hidden="true">
-                @if (hasDistance(slot)) {
-                  <i [style.left.%]="barPosition(slot.distance_cm)"></i>
-                }
-              </div>
             </article>
           } @empty {
             <p class="empty">{{ loading() ? 'Đang tải...' : slotsLoaded() ? 'Chưa có chỗ đỗ' : 'Chưa lấy được dữ liệu chỗ' }}</p>
           }
         </div>
+        @if (anyDistance()) {
         <p class="legend">
           <span><b class="zone occupied"></b>Có xe (≤ ${OCCUPIED_CM} cm)</span>
           <span><b class="zone between"></b>Giữ nguyên trạng thái</span>
           <span><b class="zone free"></b>Trống (≥ ${FREE_CM} cm)</span>
         </p>
+        }
       </section>
 
       <!-- Nhật ký -->
@@ -246,14 +247,13 @@ const EVENT_GROUPS: Record<Exclude<EventFilter, 'all'>, string[]> = {
 
     .sensors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
     .sensor { --c: var(--status-available); --bg: var(--status-available-bg); padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
-    .sensor[data-status="RESERVED"] { --c: var(--status-reserved); --bg: var(--status-reserved-bg); }
-    .sensor[data-status="OCCUPIED"] { --c: var(--status-occupied); --bg: var(--status-occupied-bg); }
+    .sensor small { color: var(--muted); font-size: 13px; }
+    .sensor.occupied { --c: var(--status-occupied); --bg: var(--status-occupied-bg); }
     .sensor header { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
     .badge { padding: 4px 10px; border-radius: 99px; background: var(--bg); color: var(--c); font-size: 13px; font-weight: 600; }
     .distance { margin: 10px 0; font-size: 26px; font-weight: 700; }
-    .distance.none { color: var(--muted); font-size: 16px; font-weight: 400; line-height: 34px; }
+    .distance.none { color: var(--muted); font-size: 16px; font-weight: 400; }
     .bar { position: relative; height: 10px; border-radius: 99px; background: linear-gradient(90deg, #fca5a5 ${OCCUPIED_CM / BAR_MAX_CM * 100}%, #fde68a 0 ${FREE_CM / BAR_MAX_CM * 100}%, #bbf7d0 0); }
-    .bar.empty { background: #e2e8f0; }
     .bar i { position: absolute; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 3px solid #fff; border-radius: 50%; background: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .35); transition: left .4s; }
     .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; color: var(--muted); font-size: 13px; }
     .zone { display: inline-block; width: 14px; height: 8px; margin-right: 6px; border-radius: 4px; background: #bbf7d0; }
@@ -868,26 +868,6 @@ export class IotComponent implements OnInit {
   // DISPLAY HELPERS
   // ==========================
 
-  getSlotStatusLabel(
-    status: SlotStatus
-  ): string {
-
-    switch (status) {
-
-      case 'AVAILABLE':
-        return 'Còn trống';
-
-      case 'RESERVED':
-        return 'Đã đặt trước';
-
-      case 'OCCUPIED':
-        return 'Có xe';
-
-      default:
-        return status;
-
-    }
-  }
 
   getCardStatusLabel(
     status: RfidCardStatus
@@ -956,6 +936,10 @@ export class IotComponent implements OnInit {
       event.gate && (event.gate === 'IN' ? 'Cổng vào' : 'Cổng ra'),
       person
     ].filter(Boolean).join(' · ');
+  }
+
+  anyDistance(): boolean {
+    return this.slots().some(slot => this.hasDistance(slot));
   }
 
   hasDistance(slot: ParkingSlot): boolean {

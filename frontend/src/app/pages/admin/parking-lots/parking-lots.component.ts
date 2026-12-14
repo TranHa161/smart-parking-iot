@@ -11,7 +11,7 @@ import {
 import { SlotService } from '../../../services/slot.service';
 import { ConfigService } from '../../../services/config.service';
 import { WebsocketService } from '../../../services/websocket.service';
-import { formatVnDate } from '../../../shared/date.util';
+import { formatVnClock, formatVnDate } from '../../../shared/date.util';
 import { LotTabsComponent } from '../lot-tabs.component';
 
 @Component({
@@ -57,7 +57,7 @@ import { LotTabsComponent } from '../lot-tabs.component';
         <input
           class="search-input"
           type="text"
-          placeholder="Tìm mã chỗ, cảm biến..."
+          placeholder="Tìm mã chỗ..."
           [(ngModel)]="searchText"
         />
 
@@ -103,9 +103,7 @@ import { LotTabsComponent } from '../lot-tabs.component';
               <tr>
                 <th>Vị trí</th>
                 <th>Trạng thái</th>
-                <th>Cảm biến</th>
-                <th>Chân mạch</th>
-                <th>Khoảng cách</th>
+                <th>Giữ đến</th>
                 <th>Cập nhật</th>
                 <th>Thao tác</th>
               </tr>
@@ -125,18 +123,7 @@ import { LotTabsComponent } from '../lot-tabs.component';
                       {{ getStatusLabel(slot.status) }}
                     </span>
                   </td>
-                  <td data-label="Cảm biến">{{ slot.sensor_id || 'Chưa gán' }}</td>
-                  <td data-label="Chân mạch">{{ slot.hw_index ?? '—' }}</td>
-
-                  
-
-                  <td data-label="Khoảng cách">
-                    @if (slot.distance_measured === false) {
-                      —
-                    } @else {
-                      {{ slot.distance_cm }} cm
-                    }
-                  </td>
+                  <td data-label="Giữ đến">{{ formatClock(slot.reserved_until) || '—' }}</td>
                   <td data-label="Cập nhật">{{ formatDate(slot.updated_at) }}</td>
 
                   <td data-label="Thao tác">
@@ -153,7 +140,7 @@ import { LotTabsComponent } from '../lot-tabs.component';
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="7" class="empty-message">
+                  <td colspan="5" class="empty-message">
                     Không tìm thấy vị trí đỗ xe.
                   </td>
                 </tr>
@@ -703,6 +690,8 @@ export class ParkingLotsComponent implements OnInit {
   // SEARCH
   // ==========================
 
+  readonly formatClock = formatVnClock;
+
   get filteredSlots(): ParkingSlot[] {
     const keyword = this.searchText.trim().toLowerCase();
 
@@ -710,10 +699,7 @@ export class ParkingLotsComponent implements OnInit {
       return this.slots();
     }
 
-    return this.slots().filter(slot =>
-      slot.code.toLowerCase().includes(keyword) ||
-      (slot.sensor_id ?? '').toLowerCase().includes(keyword)
-    );
+    return this.slots().filter(slot => slot.code.toLowerCase().includes(keyword));
   }
 
   // ==========================

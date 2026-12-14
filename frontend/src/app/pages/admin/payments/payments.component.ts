@@ -9,8 +9,8 @@ import {
 } from '@angular/core';
 
 import { FormsModule } from '@angular/forms';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { ConfirmationService } from 'primeng/api';
+import { ActivatedRoute } from '@angular/router';
+import { ConfirmService } from '../../../shared/confirm.service';
 
 import {
   finalize,
@@ -27,12 +27,11 @@ import {
 } from '@angular/core/rxjs-interop';
 
 import { GateService } from '../../../services/gate.service';
-import { AuthService } from '../../../services/auth.service';
+import { SlotService } from '../../../services/slot.service';
 import { WebsocketService } from '../../../services/websocket.service';
 
 import { ParkingSession } from '../../../models/gate.models';
 
-import { RevenueReportComponent } from './revenue-report/revenue-report';
 import {
   formatVnDate,
   toVnDateKey
@@ -40,126 +39,59 @@ import {
 
 type PaymentTab =
   'pending' |
-  'history' |
-  'revenue';
+  'history';
 
 @Component({
   selector: 'app-admin-payments',
   standalone: true,
   imports: [
-    FormsModule,
-    ConfirmDialogModule,
-    RevenueReportComponent
+    FormsModule
   ],
-  providers: [ConfirmationService],
 
   template: `
     <div class="payments-page">
 
-      <h1>
-        {{ isAdmin ? 'Thanh toán & Doanh thu' : 'Quản lý thanh toán' }}
-      </h1>
-
-      <div class="realtime-information">
-
-        <div class="realtime-status">
-
-          <span
-            class="realtime-dot"
-            [class.online]="
-              websocketService.status() === 'CONNECTED'
-            "
-            [class.offline]="
-              websocketService.status() === 'DISCONNECTED' ||
-              websocketService.status() === 'UNAUTHORIZED'
-            "
-          ></span>
-
-          <strong>{{ realtimeLabel }}</strong>
-
-        </div>
-
-        @if (lastUpdated()) {
-
-          <span>
-            Đồng bộ HTTP:
-            {{ formatDate(lastUpdated()) }}
-          </span>
-
-        }
-
-        @if (lastRealtimeUpdate()) {
-
-          <span>
-            Sự kiện gần nhất:
-            {{ formatDate(lastRealtimeUpdate()) }}
-          </span>
-
-        }
-
+      <div class="page-header">
+        <h1>Thu phí</h1>
+        <button type="button" class="cancel-button" [disabled]="loading() || busy()" (click)="loadPayments()">
+          <i class="pi pi-refresh" [class.pi-spin]="loading()"></i> Làm mới
+        </button>
       </div>
 
-      @if (websocketService.status() !== 'CONNECTED') {
+      
 
-        <p class="warning">
-
-          Realtime chưa kết nối.
-          Hãy kiểm tra và làm mới dữ liệu
-          trước khi thu tiền.
-
-        </p>
-
+      @if (websocketService.status() !== 'CONNECTED' && websocketService.status() !== 'CONNECTING') {
+        <p class="warning">Mất kết nối trực tiếp. Bấm Làm mới trước khi thu tiền.</p>
       }
 
-      @if (!paymentsReady() && !loading() && !busy()) {
-
-        <p class="warning">
-
-          Dữ liệu thanh toán chưa được đồng bộ.
-          Thao tác thanh toán đang tạm thời bị khóa.
-
-        </p>
-
-      }
+      
 
       @if (uncertainSessionIds().length > 0) {
 
         <p class="warning">
 
-          Có {{ uncertainSessionIds().length }}
-          phiên cần đối soát kết quả thanh toán.
-          Không thu tiền trùng.
+          Có {{ uncertainSessionIds().length }} lượt chưa rõ đã thu tiền hay chưa. Đối soát trước, không thu trùng.
 
         </p>
 
       }
 
-
       <!-- THỐNG KÊ -->
       <div class="summary-grid">
 
         <div class="summary-card">
-          <span>Chờ thanh toán</span>
+          <span>Lượt chờ thu</span>
           <strong>{{ pendingCount() }}</strong>
         </div>
 
         <div class="summary-card">
-          <span>Tổng tiền cần thu</span>
+          <span>Số tiền cần thu</span>
           <strong>{{ formatCurrency(pendingAmount()) }}</strong>
         </div>
 
-        @if (isAdmin) {
-          <div class="summary-card">
-            <span>Đã thu trong danh sách</span>
-            <strong>{{ formatCurrency(collectedAmount()) }}</strong>
-          </div>
-        }
-
       </div>
 
-      <p class="helper-text">
-        Thống kê dựa trên tối đa 200 phiên gần nhất.
-      </p>
+      
 
       <!-- TABS -->
       <div class="tabs">
@@ -169,7 +101,7 @@ type PaymentTab =
           [class.active]="activeTab() === 'pending'"
           (click)="changeTab('pending')"
         >
-          Chờ thanh toán ({{ pendingCount() }})
+          Chờ thu ({{ pendingCount() }})
         </button>
 
         <button
@@ -177,28 +109,11 @@ type PaymentTab =
           [class.active]="activeTab() === 'history'"
           (click)="changeTab('history')"
         >
-          Lịch sử thanh toán
+          Đã thu
         </button>
-
-        @if (isAdmin) {
-
-          <button
-            type="button"
-            [class.active]="activeTab() === 'revenue'"
-            (click)="changeTab('revenue')"
-          >
-            Báo cáo doanh thu
-          </button>
-
-        }
 
       </div>
 
-      @if (activeTab() === 'revenue' && isAdmin) {
-
-        <app-revenue-report></app-revenue-report>
-
-      } @else {
 
       <!-- TOOLBAR -->
       <div class="toolbar">
@@ -219,15 +134,7 @@ type PaymentTab =
           {{ dateFilterLabel }}
         </button>
 
-        <button
-          type="button"
-          class="date-button"
-          [disabled]="loading() || busy()"
-          (click)="loadPayments()"
-        >
-          <i class="pi pi-refresh"></i>
-          Làm mới
-        </button>
+        
 
         @if (showDateFilter) {
 
@@ -259,29 +166,10 @@ type PaymentTab =
         </p>
       }
 
-      @if (loading()) {
-        <p>Đang tải dữ liệu thanh toán...</p>
-      }
+      
 
       @if (loadError()) {
-
-        <div class="message error">
-
-          <strong>Đồng bộ thanh toán thất bại</strong>
-
-          <p>{{ loadError() }}</p>
-
-          <span>
-
-            Dữ liệu đang hiển thị có thể thuộc
-            lần đồng bộ trước.
-
-            Vui lòng làm mới trước khi tiếp tục.
-
-          </span>
-
-        </div>
-
+        <p class="message error" role="alert">{{ loadError() }} Dữ liệu bên dưới có thể đã cũ.</p>
       }
 
       @if (message()) {
@@ -293,16 +181,14 @@ type PaymentTab =
       <!-- DANH SÁCH -->
       <div class="table-wrapper">
 
-        <table>
+        <table class="stack-table">
 
           <thead>
             <tr>
-              <th>Mã phiên</th>
-              <th>RFID</th>
-              <th>Slot</th>
+              <th>Lượt / Thẻ</th>
+              <th>Vị trí</th>
               <th>Số tiền</th>
-              <th>Thời gian</th>
-              <th>Trạng thái</th>
+              <th>{{ activeTab() === 'pending' ? 'Giờ ra' : 'Thu lúc' }}</th>
               <th>Thao tác</th>
             </tr>
           </thead>
@@ -313,19 +199,17 @@ type PaymentTab =
 
               <tr>
 
-                <td>#{{ session.id }}</td>
+                <td data-label="Lượt / Thẻ"><strong>#{{ session.id }}</strong><small>{{ session.card_uid }}</small></td>
 
-                <td>{{ session.card_uid }}</td>
+                <td data-label="Vị trí">{{ getSlotCode(session.slot_id) }}</td>
 
-                <td>{{ session.slot_id ?? '—' }}</td>
-
-                <td>
+                <td data-label="Số tiền">
                   <strong>
                     {{ formatCurrency(session.total_fee) }}
                   </strong>
                 </td>
 
-                <td>
+                <td [attr.data-label]="activeTab() === 'pending' ? 'Giờ ra' : 'Thu lúc'">
                   {{
                     formatDate(
                       activeTab() === 'pending'
@@ -335,23 +219,7 @@ type PaymentTab =
                   }}
                 </td>
 
-                <td>
-
-                  <span
-                    class="status"
-                    [class.success]="session.payment_status === 'PAID'"
-                    [class.pending]="session.payment_status === 'UNPAID'"
-                  >
-                    {{
-                      session.payment_status === 'PAID'
-                        ? 'Đã thanh toán'
-                        : 'Chờ thanh toán'
-                    }}
-                  </span>
-
-                </td>
-
-                <td>
+                <td data-label="Thao tác">
 
                   @if (
                     session.status === 'PAYMENT_PENDING' &&
@@ -384,15 +252,15 @@ type PaymentTab =
                         class="action-button"
                         [disabled]="!canOperate()"
                         (click)="openPaymentForm(session)"
-                      >
-                        Xác nhận thanh toán
+                    >
+                      Thu phí
                       </button>
 
                     }
 
                   } @else {
 
-                    <span>—</span>
+                    <span class="status success">Đã thu</span>
 
                   }
 
@@ -403,7 +271,7 @@ type PaymentTab =
             } @empty {
 
               <tr>
-                <td colspan="7" class="empty-message">
+                <td colspan="5" class="empty-message">
                   {{
                     loading()
                       ? 'Đang tải...'
@@ -426,8 +294,6 @@ type PaymentTab =
         {{ filteredPayments.length }} giao dịch
       </div>
 
-    }
-
       <!-- MODAL THANH TOÁN -->
       @if (selectedSession(); as session) {
 
@@ -437,10 +303,10 @@ type PaymentTab =
             class="payment-modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Xác nhận thanh toán"
+            aria-label="Thu phí"
           >
 
-            <h2>Xác nhận thanh toán</h2>
+            <h2>Thu phí lượt #{{ session.id }}</h2>
 
             @if (formMessage()) {
 
@@ -451,45 +317,29 @@ type PaymentTab =
             }
 
             @if (!paymentsReady() || loading()) {
-
-              <p class="warning">
-
-                Đang xác minh trạng thái thanh toán
-                với Backend.
-
-                Vui lòng chờ đồng bộ hoàn tất.
-
-              </p>
-
+              <p class="warning">Đang kiểm tra lại số tiền...</p>
             }
 
             @if (loadError()) {
 
               <p class="message error">
 
-                Không thể xác minh dữ liệu thanh toán.
-                Hãy đóng cửa sổ và làm mới danh sách.
+                Không kiểm tra được số tiền. Hãy đóng và bấm Làm mới.
 
               </p>
 
             }
 
             <div class="payment-detail">
-
-              <span>Mã phiên</span>
-              <strong>#{{ session.id }}</strong>
-
-              <span>Thẻ RFID</span>
+              <span>Vị trí</span>
+              <strong>{{ getSlotCode(session.slot_id) }}</strong>
+              <span>Thẻ</span>
               <strong>{{ session.card_uid }}</strong>
-
-              <span>Phương thức</span>
-              <strong>Tiền mặt</strong>
-
             </div>
 
             <div class="payment-total">
 
-              <span>Số tiền phải thu</span>
+              <span>Thu tiền mặt</span>
 
               <strong>
                 {{ formatCurrency(session.total_fee) }}
@@ -498,37 +348,15 @@ type PaymentTab =
             </div>
 
             <label class="form-field">
-
-              Ghi chú
-
-              <textarea
-                [(ngModel)]="guardNote"
-                maxlength="255"
-                rows="3"
-                [disabled]="busy()"
-              ></textarea>
-
+              Ghi chú (không bắt buộc)
+              <input type="text" [(ngModel)]="guardNote" maxlength="255" autocomplete="off" [disabled]="busy()" />
             </label>
 
-            <label class="confirm-checkbox">
+            
 
-              <input
-                type="checkbox"
-                [(ngModel)]="cashReceived"
-                [disabled]="busy()"
-              />
-
-              Tôi xác nhận đã nhận đủ tiền.
-
-            </label>
-
-            <p class="helper-text">
-              @if (session.time_out) {
-                Xe đã quẹt ra. Xác nhận thu tiền chỉ cập nhật thanh toán, cổng sẽ không mở lại.
-              } @else {
-                Phiên cũ chưa có giờ ra. Xác nhận thu tiền sẽ gửi lệnh mở cổng ra và thu hồi thẻ.
-              }
-            </p>
+            @if (!session.time_out) {
+              <p class="helper-text">Xe chưa ra. Thu tiền xong cổng ra sẽ mở và thẻ được thu hồi.</p>
+            }
 
             <div class="modal-actions">
 
@@ -546,16 +374,13 @@ type PaymentTab =
                 class="action-button"
                 [disabled]="
                   !canOperate() ||
-                  !cashReceived ||
                   isUncertain(session.id)
                 "
                 (click)="confirmPayment()"
               >
 
                 {{
-                  busy()
-                    ? 'Đang xử lý...'
-                    : 'Xác nhận đã thu tiền'
+                  busy() ? 'Đang xử lý...' : 'Đã thu ' + formatCurrency(session.total_fee)
                 }}
 
               </button>
@@ -568,8 +393,6 @@ type PaymentTab =
 
       }
 
-      <p-confirmdialog />
-
     </div>
   `,
 
@@ -581,7 +404,6 @@ type PaymentTab =
 
     .payments-page {
       position: relative;
-      padding: 28px 24px 40px;
       color: #263445;
     }
 
@@ -609,8 +431,8 @@ type PaymentTab =
       padding: 0 0 12px;
       border: none;
       background: transparent;
-      color: #89929b;
-      font-size: 12px;
+      color: #64748b;
+      font-size: 14px;
       cursor: pointer;
     }
 
@@ -625,7 +447,7 @@ type PaymentTab =
       bottom: -1px;
       left: 0;
       height: 2px;
-      background: #354555;
+      background: var(--brand);
       content: '';
     }
 
@@ -639,12 +461,12 @@ type PaymentTab =
     .search-input {
       flex: 1;
       min-width: 120px;
-      height: 43px;
+      height: 44px;
       padding: 0 12px;
       border: 1px solid #d8dde2;
       border-radius: 6px;
       outline: none;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .search-input:focus {
@@ -652,13 +474,13 @@ type PaymentTab =
     }
 
     .date-button {
-      height: 43px;
+      height: 44px;
       padding: 0 15px;
       border: none;
       border-radius: 6px;
-      background: #354555;
+      background: var(--brand);
       color: #fff;
-      font-size: 12px;
+      font-size: 14px;
       white-space: nowrap;
       cursor: pointer;
     }
@@ -686,7 +508,7 @@ type PaymentTab =
       display: grid;
       gap: 6px;
       color: #596572;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .date-popover input {
@@ -703,7 +525,7 @@ type PaymentTab =
       border-radius: 5px;
       background: white;
       color: #354555;
-      font-size: 12px;
+      font-size: 14px;
       cursor: pointer;
     }
 
@@ -714,10 +536,10 @@ type PaymentTab =
 
     table {
       width: 100%;
-      min-width: 650px;
+      min-width: 560px;
       border-collapse: collapse;
       background: white;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     th {
@@ -737,31 +559,23 @@ type PaymentTab =
     }
 
     .status {
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .status.success {
       color: #28734f;
     }
 
-    .status.failed {
-      color: #b34b4b;
-    }
-
     .empty-message {
       padding: 30px;
       text-align: center;
-      color: #89929b;
+      color: #64748b;
     }
 
     .table-footer {
       margin-top: 15px;
-      color: #89929b;
-      font-size: 12px;
-    }
-
-    .revenue-content {
-      padding-top: 2px;
+      color: #64748b;
+      font-size: 14px;
     }
 
     .summary-grid {
@@ -781,8 +595,8 @@ type PaymentTab =
     }
 
     .summary-card span {
-      color: #89929b;
-      font-size: 12px;
+      color: #64748b;
+      font-size: 14px;
     }
 
     .summary-card strong {
@@ -791,9 +605,7 @@ type PaymentTab =
     }
 
     @media (max-width: 760px) {
-      .payments-page {
-        padding: 20px 14px;
-      }
+      .search-input { flex: none; }
 
       .toolbar {
         flex-direction: column;
@@ -824,7 +636,7 @@ type PaymentTab =
 
     .helper-text {
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .status.pending {
@@ -835,9 +647,9 @@ type PaymentTab =
       padding: 10px 14px;
       border: none;
       border-radius: 6px;
-      background: #354555;
+      background: var(--brand);
       color: white;
-      font-size: 12px;
+      font-size: 14px;
       cursor: pointer;
     }
 
@@ -851,7 +663,7 @@ type PaymentTab =
       border-radius: 6px;
       background: #dcfce7;
       color: #15803d;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .message.error {
@@ -889,7 +701,7 @@ type PaymentTab =
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 14px;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .payment-detail span {
@@ -912,7 +724,7 @@ type PaymentTab =
     }
 
     .payment-total span {
-      font-size: 13px;
+      font-size: 14px;
       color: #64748b;
     }
 
@@ -924,25 +736,7 @@ type PaymentTab =
     .form-field {
       display: grid;
       gap: 8px;
-      font-size: 13px;
-    }
-
-    .form-field textarea {
-      width: 100%;
-      box-sizing: border-box;
-      padding: 10px;
-      border: 1px solid #d8dde2;
-      border-radius: 6px;
-      resize: vertical;
-      font-family: inherit;
-    }
-
-    .confirm-checkbox {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 16px;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .modal-actions {
@@ -961,42 +755,6 @@ type PaymentTab =
       cursor: pointer;
     }
 
-    .realtime-information {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px 20px;
-      padding: 12px 15px;
-      margin-bottom: 18px;
-      border: 1px solid #e2e8f0;
-      border-radius: 7px;
-      background: #f8fafc;
-      color: #64748b;
-      font-size: 12px;
-    }
-
-    .realtime-status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .realtime-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      flex-shrink: 0;
-      background: #94a3b8;
-    }
-
-    .realtime-dot.online {
-      background: #25945c;
-    }
-
-    .realtime-dot.offline {
-      background: #dc2626;
-    }
-
     .warning {
       padding: 12px;
       margin: 12px 0;
@@ -1004,7 +762,7 @@ type PaymentTab =
       border-radius: 6px;
       background: #fffbeb;
       color: #92400e;
-      font-size: 12px;
+      font-size: 14px;
       line-height: 1.6;
     }
 
@@ -1013,7 +771,7 @@ type PaymentTab =
     }
 
     .message.error span {
-      font-size: 12px;
+      font-size: 14px;
       line-height: 1.6;
     }
 
@@ -1030,23 +788,25 @@ type PaymentTab =
       border-radius: 6px;
       background: #fffbeb;
       color: #92400e;
-      font-size: 12px;
+      font-size: 14px;
       cursor: pointer;
     }
 
     @media (max-width: 600px) {
 
-      .realtime-information {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 8px;
-      }
-
     }
 
+    .page-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 24px; }
+    .tabs button { padding: 12px 4px; font-size: 15px; }
+    td small { display: block; margin-top: 3px; color: #64748b; }
+    .form-field input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid #d8dde2; border-radius: 10px; }
+    .action-button, .cancel-button { min-height: 44px; padding: 0 18px; font-weight: 600; white-space: nowrap; }
+    .date-button { border: 1px solid #d8dde2; background: #fff; color: #354555; }
+    .payment-total strong { font-size: 40px; }
+    .modal-actions .action-button { flex: 1; font-size: 16px; }
   `]
 })
-
 
 export class PaymentsComponent implements OnInit {
 
@@ -1058,11 +818,18 @@ export class PaymentsComponent implements OnInit {
 
   private readonly gateService = inject(GateService);
 
-  private readonly authService = inject(AuthService);
+  private readonly slotService = inject(SlotService);
+
+  // Mở sẵn phiếu thu khi được chuyển tới từ Check-in hoặc Lượt gửi xe
+  private requestedSessionId = Number(
+    inject(ActivatedRoute).snapshot.queryParamMap.get('session')
+  );
+
+  private readonly slotCodes = signal<Record<number, string>>({});
 
   readonly websocketService = inject(WebsocketService);
 
-  private readonly confirmationService = inject(ConfirmationService);
+  private readonly confirmationService = inject(ConfirmService);
 
   private readonly connectionStatus$ =
     toObservable(this.websocketService.status);
@@ -1095,12 +862,6 @@ export class PaymentsComponent implements OnInit {
 
   readonly formMessage = signal('');
 
-  readonly lastUpdated =
-    signal<string | null>(null);
-
-  readonly lastRealtimeUpdate =
-    signal<string | null>(null);
-
   readonly activeTab = signal<PaymentTab>('pending');
 
   readonly selectedSession =
@@ -1129,8 +890,6 @@ export class PaymentsComponent implements OnInit {
   // ==========================
 
   guardNote = '';
-
-  cashReceived = false;
 
   // ==========================
   // COMPUTED DATA
@@ -1177,19 +936,6 @@ export class PaymentsComponent implements OnInit {
 
   );
 
-  readonly collectedAmount = computed(() =>
-
-    this.paymentHistory().reduce(
-
-      (total, session) =>
-        total + session.total_fee,
-
-      0
-
-    )
-
-  );
-
   readonly canOperate = computed(() =>
 
     this.paymentsReady() &&
@@ -1211,41 +957,16 @@ export class PaymentsComponent implements OnInit {
 
     this.setupFallbackRefresh();
 
+    this.slotService.getSlots()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: slots => this.slotCodes.set(
+          Object.fromEntries(slots.map(slot => [slot.id, slot.code]))
+        ),
+        error: () => undefined
+      });
+
     this.loadPayments();
-
-  }
-
-  get isAdmin(): boolean {
-
-    return this.authService
-      .getCurrentUser()?.role === 'admin';
-
-  }
-
-  // ==========================
-  // REALTIME STATUS
-  // ==========================
-
-  get realtimeLabel(): string {
-
-    switch (this.websocketService.status()) {
-
-      case 'CONNECTED':
-        return 'Realtime đang hoạt động';
-
-      case 'CONNECTING':
-        return 'Đang kết nối Realtime';
-
-      case 'RECONNECTING':
-        return 'Đang kết nối lại';
-
-      case 'UNAUTHORIZED':
-        return 'Phiên kết nối không hợp lệ';
-
-      default:
-        return 'Realtime mất kết nối';
-
-    }
 
   }
 
@@ -1345,12 +1066,6 @@ export class PaymentsComponent implements OnInit {
       )
       .subscribe(() => {
 
-        this.lastRealtimeUpdate.set(
-
-          new Date().toISOString()
-
-        );
-
         this.requestRefresh();
 
       });
@@ -1448,6 +1163,8 @@ export class PaymentsComponent implements OnInit {
 
           this.flushPendingRefresh();
 
+          this.openRequestedSession();
+
         })
 
       )
@@ -1460,12 +1177,6 @@ export class PaymentsComponent implements OnInit {
           this.reconcileUncertainSessions(data);
 
           this.syncSelectedSession();
-
-          this.lastUpdated.set(
-
-            new Date().toISOString()
-
-          );
 
           this.paymentsReady.set(
 
@@ -1618,7 +1329,7 @@ export class PaymentsComponent implements OnInit {
 
         'Phiên #' + current.id +
 
-        ' đã được Backend ghi nhận thanh toán. ' +
+        ' đã được máy chủ ghi nhận thanh toán. ' +
 
         'Không thu tiền lần nữa.'
 
@@ -1656,8 +1367,6 @@ export class PaymentsComponent implements OnInit {
 
     if (paymentChanged) {
 
-      this.cashReceived = false;
-
       this.formMessage.set(
 
         'Thông tin thanh toán đã thay đổi. ' +
@@ -1678,12 +1387,6 @@ export class PaymentsComponent implements OnInit {
 
     if (this.busy()) return;
 
-    if (tab === 'revenue' && !this.isAdmin) {
-
-      return;
-
-    }
-
     this.activeTab.set(tab);
 
     this.searchText = '';
@@ -1694,11 +1397,7 @@ export class PaymentsComponent implements OnInit {
 
     this.closePaymentForm();
 
-    if (tab !== 'revenue') {
-
-      this.loadPayments();
-
-    }
+    this.loadPayments();
 
   }
 
@@ -1806,7 +1505,7 @@ export class PaymentsComponent implements OnInit {
 
     }
 
-    return 'Từ ngày – Đến ngày';
+    return 'Lọc ngày';
 
   }
 
@@ -1823,6 +1522,24 @@ export class PaymentsComponent implements OnInit {
   // ==========================
   // PAYMENT FORM
   // ==========================
+
+  private openRequestedSession(): void {
+
+    if (!this.requestedSessionId || !this.canOperate()) return;
+
+    const session = this.findCurrentSession(this.requestedSessionId);
+    this.requestedSessionId = 0;
+
+    if (session && this.isPayable(session)) {
+      this.openPaymentForm(session);
+    }
+
+  }
+
+  getSlotCode(slotId?: number | null): string {
+    if (slotId == null) return '—';
+    return this.slotCodes()[slotId] ?? 'Chỗ #' + slotId;
+  }
 
   openPaymentForm(session: ParkingSession): void {
 
@@ -1865,9 +1582,7 @@ export class PaymentsComponent implements OnInit {
 
     this.selectedSession.set(current);
 
-    this.guardNote = 'Thanh toán tiền mặt tại quầy';
-
-    this.cashReceived = false;
+    this.guardNote = '';
 
     this.formMessage.set('');
 
@@ -1888,8 +1603,6 @@ export class PaymentsComponent implements OnInit {
     this.selectedSession.set(null);
 
     this.guardNote = '';
-
-    this.cashReceived = false;
 
     this.formMessage.set('');
 
@@ -1929,10 +1642,9 @@ export class PaymentsComponent implements OnInit {
     this.confirmationService.confirm({
       header: 'Xác nhận đã đối soát giao dịch',
       message:
-        'Bạn đã đối soát với nhân viên liên quan, tiền mặt thực nhận và trạng thái Backend của phiên #' +
+        'Bạn đã đối soát với nhân viên liên quan, tiền mặt thực nhận và trạng thái máy chủ của phiên #' +
         current.id +
         ' chưa? Chỉ mở khóa khi đã xác định rõ kết quả giao dịch trước đó. Không thu tiền trùng.',
-      icon: 'pi pi-exclamation-triangle',
       acceptLabel: 'Đã đối soát, mở khóa',
       rejectLabel: 'Hủy',
       accept: () => {
@@ -1961,8 +1673,6 @@ export class PaymentsComponent implements OnInit {
       !selected ||
 
       !this.canOperate() ||
-
-      !this.cashReceived ||
 
       this.isUncertain(selected.id)
 
@@ -2176,7 +1886,7 @@ export class PaymentsComponent implements OnInit {
   // ==========================
 
   formatDate(value?: string | null): string {
-    return formatVnDate(value, true);
+    return formatVnDate(value);
   }
 
   formatCurrency(value: number): string {
@@ -2222,7 +1932,7 @@ export class PaymentsComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      return 'Không thể kết nối Backend.';
+      return 'Không kết nối được máy chủ.';
 
     }
 
@@ -2240,7 +1950,7 @@ export class PaymentsComponent implements OnInit {
 
     if (httpErr?.name === 'TimeoutError') {
 
-      return 'Backend phản hồi quá thời gian chờ.';
+      return 'Máy chủ phản hồi quá lâu.';
 
     }
 

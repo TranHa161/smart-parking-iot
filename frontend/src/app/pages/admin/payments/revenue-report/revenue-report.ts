@@ -32,6 +32,7 @@ import {
 
   template: `
     <div class="revenue-report">
+      <h1>Doanh thu</h1>
 
       <!-- FILTER -->
 
@@ -52,16 +53,16 @@ import {
         </label>
 
         <label>
-          Nhóm dữ liệu
+          Xem theo
 
           <select
             [(ngModel)]="group"
             [disabled]="loading()"
             (ngModelChange)="loadReport()"
           >
-            <option value="day">Theo ngày</option>
-            <option value="week">Theo tuần</option>
-            <option value="month">Theo tháng</option>
+            <option value="day">Ngày</option>
+            <option value="week">Tuần</option>
+            <option value="month">Tháng</option>
           </select>
         </label>
 
@@ -77,11 +78,7 @@ import {
 
       </div>
 
-      @if (loading()) {
-        <p class="helper-text">
-          Đang tải báo cáo doanh thu...
-        </p>
-      }
+      
 
       @if (errorMessage()) {
         <p class="error-message">
@@ -95,7 +92,7 @@ import {
 
         <div class="stat-card">
 
-          <span>Tổng doanh thu trong kỳ</span>
+          <span>Tổng doanh thu</span>
 
           <strong>
             {{
@@ -105,13 +102,11 @@ import {
             }}
           </strong>
 
-          <small>{{ days }} ngày gần nhất</small>
-
         </div>
 
         <div class="stat-card">
 
-          <span>Lượt đã thanh toán</span>
+          <span>Số lượt</span>
 
           <strong>
             {{
@@ -121,13 +116,11 @@ import {
             }}
           </strong>
 
-          <small>Trong kỳ báo cáo</small>
-
         </div>
 
         <div class="stat-card">
 
-          <span>Doanh thu trung bình / lượt</span>
+          <span>Trung bình mỗi lượt</span>
 
           <strong>
             {{
@@ -137,13 +130,11 @@ import {
             }}
           </strong>
 
-          <small>Doanh thu chia số lượt</small>
-
         </div>
 
         <div class="stat-card">
 
-          <span>Doanh thu hôm nay</span>
+          <span>Hôm nay</span>
 
           <strong>
             {{
@@ -152,8 +143,6 @@ import {
                 : '—'
             }}
           </strong>
-
-          <small>Theo thống kê Backend</small>
 
         </div>
 
@@ -165,9 +154,7 @@ import {
 
         <h2>Biểu đồ doanh thu</h2>
 
-        <p class="helper-text">
-          Thống kê {{ groupLabel }}
-        </p>
+        
 
         @if (revenue().length > 0) {
 
@@ -286,6 +273,7 @@ import {
   `,
 
   styles: [`
+    h1 { margin: 0 0 18px; font-size: 24px; }
     :host {
       display: block;
     }
@@ -306,7 +294,7 @@ import {
       display: grid;
       gap: 8px;
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     select,
@@ -322,7 +310,7 @@ import {
 
     .refresh-button {
       cursor: pointer;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     button:disabled,
@@ -353,7 +341,7 @@ import {
 
     .stat-card span {
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .stat-card strong {
@@ -363,8 +351,8 @@ import {
     }
 
     .stat-card small {
-      color: #94a3b8;
-      font-size: 11px;
+      color: #64748b;
+      font-size: 13px;
     }
 
     h2 {
@@ -374,8 +362,8 @@ import {
     }
 
     .helper-text {
-      color: #94a3b8;
-      font-size: 12px;
+      color: #64748b;
+      font-size: 14px;
       margin: 0;
     }
 
@@ -399,7 +387,7 @@ import {
       flex-direction: column;
       align-items: center;
       gap: 10px;
-      font-size: 10px;
+      font-size: 12px;
       color: #64748b;
     }
 
@@ -430,7 +418,7 @@ import {
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     th,
@@ -458,8 +446,8 @@ import {
     .empty-text {
       text-align: center;
       padding: 25px;
-      color: #94a3b8;
-      font-size: 13px;
+      color: #64748b;
+      font-size: 14px;
     }
 
     .error-message {
@@ -467,7 +455,7 @@ import {
       border-radius: 6px;
       background: #fee2e2;
       color: #b91c1c;
-      font-size: 13px;
+      font-size: 14px;
       white-space: pre-line;
     }
 
@@ -486,6 +474,9 @@ import {
         font-size: 18px;
       }
     }
+
+    .bar { background: var(--brand); }
+    .refresh-button, select { min-height: 44px; }
   `]
 })
 export class RevenueReportComponent implements OnInit {
@@ -624,21 +615,6 @@ export class RevenueReportComponent implements OnInit {
   // DISPLAY
   // ==========================
 
-  get groupLabel(): string {
-
-    switch (this.group) {
-
-      case 'week':
-        return 'theo tuần';
-
-      case 'month':
-        return 'theo tháng';
-
-      default:
-        return 'theo ngày';
-    }
-  }
-
   getBarHeight(value: number): number {
 
     return Math.max(
@@ -672,7 +648,7 @@ export class RevenueReportComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      message = 'Không thể kết nối Backend.';
+      message = 'Không kết nối được máy chủ.';
 
     } else if (httpErr?.status === 401) {
 

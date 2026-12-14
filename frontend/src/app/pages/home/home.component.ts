@@ -14,7 +14,6 @@ import {
   Router
 } from '@angular/router';
 
-import { ButtonModule } from 'primeng/button';
 
 import {
   Subject,
@@ -48,7 +47,6 @@ import {
   SlotUpdatedData
 } from '../../models/websocket.models';
 
-import { formatVnDate } from '../../shared/date.util';
 
 @Component({
   selector: 'app-home',
@@ -56,8 +54,7 @@ import { formatVnDate } from '../../shared/date.util';
   standalone: true,
 
   imports: [
-    CommonModule,
-    ButtonModule
+    CommonModule
   ],
 
   template: `
@@ -82,12 +79,7 @@ import { formatVnDate } from '../../shared/date.util';
 
             <p class="lead">
 
-              Theo dõi tình trạng chỗ đỗ theo
-              thời gian thực và đặt chỗ trước
-              khi đến bãi xe.
-
-              Xuất trình mã QR để check-in
-              nhanh chóng.
+              Giữ chỗ trước, đến nơi đưa mã QR là vào.
 
             </p>
 
@@ -96,7 +88,6 @@ import { formatVnDate } from '../../shared/date.util';
                 <i class="pi pi-tag"></i>
                 <span>
                   {{ configService.formatHourlyRate(cfg.hourly_rate) }}/giờ,
-                  làm tròn lên theo giờ,
                   giữ chỗ {{ cfg.booking_expiration_minutes }} phút
                 </span>
               </div>
@@ -105,14 +96,12 @@ import { formatVnDate } from '../../shared/date.util';
             <div style="margin-top:26px">
 
               <button
-                pButton
+                class="app-button"
                 type="button"
-                icon="pi pi-arrow-right"
-                iconPos="right"
                 [disabled]="!canBook()"
                 (click)="goBooking()"
               >
-                Đặt chỗ ngay!
+                Đặt chỗ ngay
               </button>
 
             </div>
@@ -131,342 +120,53 @@ import { formatVnDate } from '../../shared/date.util';
 
         <!-- PARKING HEADER -->
 
-        <div class="section-head parking-heading">
-
-          <div>
-
-            <div class="eyebrow">
-              THÔNG TIN BÃI XE
-            </div>
-
-            <h2>Tình trạng bãi xe</h2>
-
-            <p class="lead">
-
-              Theo dõi và lựa chọn chỗ đỗ
-              đang khả dụng.
-
-            </p>
-
-          </div>
-
-          <button
-            pButton
-            type="button"
-            severity="secondary"
-            [outlined]="true"
-            [disabled]="loading()"
-            (click)="loadSlots()"
-          >
-
-            <i
-              class="pi pi-refresh"
-              [class.pi-spin]="loading()"
-            ></i>
-
-            Làm mới
-
-          </button>
-
-        </div>
+        
 
         <!-- REALTIME STATUS -->
 
-        <div class="parking-realtime">
-
-          <div class="realtime-status">
-
-            <span
-              class="realtime-dot"
-              [class.online]="
-                websocketService.status() === 'CONNECTED'
-              "
-            ></span>
-
-            <strong>{{ realtimeLabel }}</strong>
-
-          </div>
-
-          @if (lastUpdated()) {
-
-            <span>
-
-              Đồng bộ HTTP:
-              {{ formatDate(lastUpdated()) }}
-
-            </span>
-
-          }
-
-          @if (lastRealtimeUpdate()) {
-
-            <span>
-
-              Realtime:
-              {{ formatDate(lastRealtimeUpdate()) }}
-
-            </span>
-
-          }
-
-        </div>
+        
 
         <!-- WARNING -->
 
-        @if (
-          websocketService.status() !== 'CONNECTED'
-        ) {
-
-          <div class="parking-warning">
-
-            <i class="pi pi-info-circle"></i>
-
-            Kết nối Realtime chưa sẵn sàng.
-            Hệ thống sẽ thử cập nhật qua HTTP.
-
-          </div>
-
-        }
+        
 
         <!-- ERROR -->
 
         @if (errorMessage()) {
-
           <div class="parking-error" role="alert">
-
-            <strong>
-              Không thể đồng bộ dữ liệu bãi xe
-            </strong>
-
-            <p>{{ errorMessage() }}</p>
-
-            <span>
-
-              Dữ liệu đang hiển thị có thể thuộc
-              lần cập nhật trước.
-
-            </span>
-
+            <span>{{ errorMessage() }} Số chỗ bên dưới có thể đã cũ.</span>
+            <button type="button" class="retry" [disabled]="loading()" (click)="loadSlots()">Tải lại</button>
           </div>
-
         }
 
         <!-- LOADING -->
 
-        @if (loading()) {
-
-          <div class="parking-loading">
-
-            <i class="pi pi-spin pi-spinner"></i>
-
-            Đang cập nhật tình trạng bãi xe...
-
-          </div>
-
-        }
+        
 
         <!-- STATISTICS -->
 
-        <section class="parking-statistics">
-
-          <article class="stat-card">
-
-            <div class="stat-label">
-
-              <i class="pi pi-th-large"></i>
-
-              Tổng số slot
-
-            </div>
-
-            <strong class="stat-number">
-
-              {{ slotsLoaded() ? totalSlots() : '—' }}
-
-            </strong>
-
-          </article>
-
-          <article class="stat-card available">
-
-            <div class="stat-label">
-
-              <i class="pi pi-check-circle"></i>
-
-              Còn trống
-
-            </div>
-
-            <strong class="stat-number">
-
-              {{ slotsLoaded() ? availableSlots() : '—' }}
-
-            </strong>
-
-          </article>
-
-          <article class="stat-card reserved">
-
-            <div class="stat-label">
-
-              <i class="pi pi-clock"></i>
-
-              Đã đặt
-
-            </div>
-
-            <strong class="stat-number">
-
-              {{ slotsLoaded() ? reservedSlots() : '—' }}
-
-            </strong>
-
-          </article>
-
-          <article class="stat-card occupied">
-
-            <div class="stat-label">
-
-              <i class="pi pi-car"></i>
-
-              Có xe
-
-            </div>
-
-            <strong class="stat-number">
-
-              {{ slotsLoaded() ? occupiedSlots() : '—' }}
-
-            </strong>
-
-          </article>
-
-        </section>
+        
 
         <!-- PARKING OVERVIEW -->
 
-        @if (slotsLoaded()) {
-
-          <section class="parking-overview">
-
-            <div class="overview-heading">
-
-              <div>
-
-                <h3>Smart Parking IoT</h3>
-
-                <p class="lead">
-
-                  Bãi xe được giám sát bằng
-                  hệ thống cảm biến IoT.
-
-                </p>
-
-              </div>
-
-              <div class="availability-label">
-
-                {{ availableSlots() }}/{{ totalSlots() }}
-
-                chỗ trống
-
-              </div>
-
-            </div>
-
-            <div class="capacity-bar">
-
-              <div
-                class="capacity-available"
-                [style.width.%]="availableRate()"
-              ></div>
-
-              <div
-                class="capacity-reserved"
-                [style.width.%]="reservedRate()"
-              ></div>
-
-              <div
-                class="capacity-occupied"
-                [style.width.%]="occupiedRate()"
-              ></div>
-
-            </div>
-
-            <div class="slot-legend">
-
-              <span>
-
-                <i class="legend-dot available"></i>
-
-                Còn trống
-
-              </span>
-
-              <span>
-
-                <i class="legend-dot reserved"></i>
-
-                Đã đặt
-
-              </span>
-
-              <span>
-
-                <i class="legend-dot occupied"></i>
-
-                Có xe
-
-              </span>
-
-            </div>
-
-            <div class="overview-footer">
-
-              <span>
-
-                Tỷ lệ có xe:
-                {{ occupiedRate().toFixed(0) }}%
-
-              </span>
-
-              <button
-                pButton
-                type="button"
-                icon="pi pi-arrow-right"
-                iconPos="right"
-                [disabled]="!canBook()"
-                (click)="goBooking()"
-              >
-                Đặt chỗ
-              </button>
-
-            </div>
-
-          </section>
-
-        }
+        
 
         <!-- SLOT GRID -->
 
         <section class="slot-section">
 
           <div class="section-head">
-
-            <div>
-
-              <h2>Sơ đồ chỗ đỗ</h2>
-
-              <p class="lead">
-
-                Chọn một vị trí còn trống
-                để tiếp tục đặt chỗ.
-
-              </p>
-
-            </div>
-
+            <h2>Chọn chỗ đỗ</h2>
+            @if (slotsLoaded()) {
+              <strong class="availability-label" [class.full]="availableSlots() === 0">
+                Còn {{ availableSlots() }}/{{ totalSlots() }} chỗ
+              </strong>
+            }
           </div>
+
+          @if (!slotsLoaded() && loading()) {
+            <p class="lead">Đang tải...</p>
+          }
 
           @if (
             slotsLoaded() &&
@@ -477,7 +177,7 @@ import { formatVnDate } from '../../shared/date.util';
 
               <i class="pi pi-inbox"></i>
 
-              <p>Chưa có slot trong hệ thống.</p>
+              <p>Bãi chưa có chỗ đỗ nào.</p>
 
             </div>
 
@@ -528,15 +228,7 @@ import { formatVnDate } from '../../shared/date.util';
 
                 </span>
 
-                @if (slot.status === 'AVAILABLE') {
-
-                  <span class="slot-action">
-
-                    Chọn vị trí
-
-                  </span>
-
-                }
+                
 
               </button>
 
@@ -554,8 +246,7 @@ import { formatVnDate } from '../../shared/date.util';
 
           <div class="parking-warning">
 
-            Hiện tại không có chỗ đỗ khả dụng.
-            Vui lòng quay lại sau.
+            Bãi đã hết chỗ, vui lòng quay lại sau.
 
           </div>
 
@@ -568,14 +259,6 @@ import { formatVnDate } from '../../shared/date.util';
 
   styles: [`
 
-    .parking-heading {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-
     .pricing-pill {
       display: inline-flex;
       align-items: center;
@@ -586,51 +269,12 @@ import { formatVnDate } from '../../shared/date.util';
       background: rgba(255, 255, 255, 0.14);
       border: 1px solid rgba(255, 255, 255, 0.25);
       color: #ecfdf5;
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 500;
-    }
-
-    .parking-realtime {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px 20px;
-      padding: 12px 15px;
-      margin: 16px 0;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      background: #f8fafc;
-      color: #64748b;
-      font-size: 12px;
-    }
-
-    .realtime-status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .realtime-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #d97706;
-    }
-
-    .realtime-dot.online {
-      background: #16a34a;
     }
 
     .parking-warning,
     .parking-error,
-    .parking-loading {
-      padding: 14px 16px;
-      margin: 16px 0;
-      border-radius: 8px;
-      font-size: 13px;
-      line-height: 1.6;
-    }
-
     .parking-warning {
       background: #fffbeb;
       color: #92400e;
@@ -643,151 +287,13 @@ import { formatVnDate } from '../../shared/date.util';
       border: 1px solid #fecaca;
     }
 
-    .parking-error p {
-      margin: 8px 0;
-    }
-
-    .parking-loading {
-      background: #f1f5f9;
-      color: #475569;
-    }
-
-    .parking-statistics {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 16px;
-      margin: 20px 0;
-    }
-
-    .stat-card {
-      padding: 20px;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
-      background: #fff;
-    }
-
-    .stat-label {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      color: #64748b;
-      font-size: 13px;
-    }
-
-    .stat-number {
-      display: block;
-      margin-top: 12px;
-      color: #334155;
-      font-size: 32px;
-    }
-
-    .stat-card.available .stat-number {
-      color: #16a34a;
-    }
-
-    .stat-card.reserved .stat-number {
-      color: #d97706;
-    }
-
-    .stat-card.occupied .stat-number {
-      color: #dc2626;
-    }
-
-    .parking-overview {
-      padding: 24px;
-      margin: 24px 0;
-      border: 1px solid #e2e8f0;
-      border-radius: 12px;
-      background: #fff;
-    }
-
-    .overview-heading {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-
-    .overview-heading h3 {
-      margin: 0 0 8px;
-    }
-
     .availability-label {
       padding: 8px 12px;
       border-radius: 6px;
       background: #f0fdf4;
       color: #15803d;
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 600;
-    }
-
-    .capacity-bar {
-      display: flex;
-      height: 12px;
-      margin: 24px 0 16px;
-      overflow: hidden;
-      border-radius: 20px;
-      background: #e2e8f0;
-    }
-
-    .capacity-available {
-      background: #22c55e;
-    }
-
-    .capacity-reserved {
-      background: #f59e0b;
-    }
-
-    .capacity-occupied {
-      background: #ef4444;
-    }
-
-    .capacity-bar > div {
-      transition: width .3s ease;
-    }
-
-    .slot-legend {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-      font-size: 12px;
-      color: #64748b;
-    }
-
-    .slot-legend span {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .legend-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-    }
-
-    .legend-dot.available {
-      background: #22c55e;
-    }
-
-    .legend-dot.reserved {
-      background: #f59e0b;
-    }
-
-    .legend-dot.occupied {
-      background: #ef4444;
-    }
-
-    .overview-footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin-top: 24px;
-      color: #64748b;
-      font-size: 13px;
     }
 
     .slot-section {
@@ -856,13 +362,8 @@ import { formatVnDate } from '../../shared/date.util';
     }
 
     .slot-status {
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 500;
-    }
-
-    .slot-action {
-      font-size: 11px;
-      text-decoration: underline;
     }
 
     .empty-slots {
@@ -875,30 +376,22 @@ import { formatVnDate } from '../../shared/date.util';
       font-size: 30px;
     }
 
-    @media (max-width: 900px) {
-
-      .parking-statistics {
-        grid-template-columns: repeat(2, 1fr);
-      }
-
-    }
-
     @media (max-width: 480px) {
-
-      .stat-card {
-        padding: 14px;
-      }
 
       .slot-grid {
         grid-template-columns: repeat(2, 1fr);
       }
 
-      .parking-overview {
-        padding: 16px;
-      }
-
     }
 
+    .section-head { align-items: center; }
+    .section-head h2 { margin: 0; }
+    .availability-label { font-size: 16px; }
+    .availability-label.full { background: #fef2f2; color: #b91c1c; }
+    .parking-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .retry { min-height: 40px; padding: 0 14px; border: 1px solid #fecaca; background: #fff; color: inherit; font-weight: 600; cursor: pointer; }
+    .slot-code { font-size: 22px; }
+    .slot-card { min-height: 140px; }
   `]
 
 })
@@ -948,12 +441,6 @@ export class HomeComponent implements OnInit {
 
   readonly errorMessage = signal('');
 
-  readonly lastUpdated =
-    signal<string | null>(null);
-
-  readonly lastRealtimeUpdate =
-    signal<string | null>(null);
-
   // ==========================
   // COMPUTED STATISTICS
   // ==========================
@@ -971,59 +458,6 @@ export class HomeComponent implements OnInit {
       slot => slot.status === 'AVAILABLE'
 
     ).length
-
-  );
-
-  readonly reservedSlots = computed(() =>
-
-    this.slots().filter(
-
-      slot => slot.status === 'RESERVED'
-
-    ).length
-
-  );
-
-  readonly occupiedSlots = computed(() =>
-
-    this.slots().filter(
-
-      slot => slot.status === 'OCCUPIED'
-
-    ).length
-
-  );
-
-  readonly availableRate = computed(() =>
-
-    this.totalSlots() > 0
-
-      ? this.availableSlots() /
-        this.totalSlots() * 100
-
-      : 0
-
-  );
-
-  readonly reservedRate = computed(() =>
-
-    this.totalSlots() > 0
-
-      ? this.reservedSlots() /
-        this.totalSlots() * 100
-
-      : 0
-
-  );
-
-  readonly occupiedRate = computed(() =>
-
-    this.totalSlots() > 0
-
-      ? this.occupiedSlots() /
-        this.totalSlots() * 100
-
-      : 0
 
   );
 
@@ -1163,34 +597,6 @@ export class HomeComponent implements OnInit {
   }
 
   // ==========================
-  // REALTIME STATUS
-  // ==========================
-
-  get realtimeLabel(): string {
-
-    switch (this.websocketService.status()) {
-
-      case 'CONNECTED':
-
-        return 'Realtime đang hoạt động';
-
-      case 'CONNECTING':
-
-        return 'Đang kết nối';
-
-      case 'RECONNECTING':
-
-        return 'Đang kết nối lại';
-
-      default:
-
-        return 'Realtime chưa kết nối';
-
-    }
-
-  }
-
-  // ==========================
   // REFRESH PIPELINE
   // ==========================
 
@@ -1307,12 +713,6 @@ export class HomeComponent implements OnInit {
 
           );
 
-          this.lastUpdated.set(
-
-            new Date().toISOString()
-
-          );
-
         },
 
         error: err => {
@@ -1412,12 +812,6 @@ export class HomeComponent implements OnInit {
       return;
 
     }
-
-    this.lastRealtimeUpdate.set(
-
-      new Date().toISOString()
-
-    );
 
     if (this.loading()) {
 
@@ -1552,10 +946,6 @@ export class HomeComponent implements OnInit {
 
   }
 
-  formatDate(value?: string | null): string {
-    return formatVnDate(value, true);
-  }
-
   // ==========================
   // ERROR HANDLING
   // ==========================
@@ -1569,13 +959,13 @@ export class HomeComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      return 'Không thể kết nối Backend.';
+      return 'Không kết nối được máy chủ.';
 
     }
 
     if (httpErr?.name === 'TimeoutError') {
 
-      return 'Backend phản hồi quá thời gian chờ.';
+      return 'Máy chủ phản hồi quá lâu.';
 
     }
 

@@ -14,7 +14,10 @@
 .admin-sidebar {
   width: 250px;
   min-width: 250px;
-  min-height: 100vh;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
   background: #fff;
   border-right: 1px solid #e8ebef;
   display: flex;
@@ -35,7 +38,7 @@
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: #263445;
+  background: var(--brand);
   color: #fff;
   font-size: 22px;
   font-weight: 800;
@@ -47,18 +50,10 @@
 }
 
 .brand-subtitle {
-  color: #929ba7;
-  font-size: 10px;
+  color: #64748b;
+  font-size: 12px;
   letter-spacing: 1px;
   margin-top: 4px;
-}
-
-.sidebar-section {
-  color: #9ba3ad;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  padding: 0 12px 12px;
 }
 
 .sidebar-nav {
@@ -74,7 +69,7 @@
   padding: 12px;
   border-radius: 7px;
   color: #647080;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   text-decoration: none;
   transition: background .2s, color .2s;
@@ -91,8 +86,8 @@
 }
 
 .sidebar-nav a.active {
-  background: #edf0f3;
-  color: #263445;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
   font-weight: 700;
 }
 
@@ -119,12 +114,12 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .admin-info span {
-  color: #929ba7;
-  font-size: 11px;
+  color: #64748b;
+  font-size: 13px;
 }
 
 .admin-main {
@@ -142,16 +137,11 @@
   justify-content: space-between;
 }
 
-.breadcrumb {
-  color: #7c8795;
-  font-size: 12px;
-}
-
 .topbar-right {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -163,7 +153,7 @@
   padding: 28px;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
   .admin-sidebar {
     width: 68px;
     min-width: 68px;
@@ -176,7 +166,6 @@
   }
 
   .sidebar-brand > div:last-child,
-  .sidebar-section,
   .sidebar-nav a span,
   .sidebar-footer .admin-info {
     display: none;
@@ -260,7 +249,6 @@
   font-size: 16px;
 }
 
-
 /* ==========================
    REALTIME STATUS
 ========================== */
@@ -269,7 +257,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: 14px;
   color: #64748b;
   white-space: nowrap;
 }
@@ -359,8 +347,8 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -402,6 +390,77 @@
   }
 
   .realtime-status {
-    font-size: 10px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .sidebar-footer {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .admin-avatar {
+    display: none;
+  }
+}
+
+.topbar-logout {
+  display: none;
+}
+
+/* Điện thoại: menu nằm cạnh dưới màn hình */
+@media (max-width: 600px) {
+  .admin-sidebar {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 100;
+    width: auto;
+    height: auto;
+    padding: 4px 6px;
+    border: 0;
+    border-top: 1px solid #e8ebef;
+  }
+
+  .sidebar-brand,
+  .sidebar-footer {
+    display: none;
+  }
+
+  .sidebar-nav {
+    flex-direction: row;
+    gap: 2px;
+  }
+
+  .sidebar-nav a {
+    flex: 1;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    min-height: 52px;
+    padding: 6px 2px;
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .sidebar-nav a i {
+    font-size: 20px;
+  }
+
+  .sidebar-nav:not(.compact) a span {
+    display: block;
+  }
+
+  .admin-topbar {
+    height: 52px;
+  }
+
+  .topbar-logout {
+    display: flex;
+  }
+
+  .admin-content {
+    padding-bottom: 84px;
   }
 }

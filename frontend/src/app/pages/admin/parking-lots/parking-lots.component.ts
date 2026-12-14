@@ -12,19 +12,21 @@ import { SlotService } from '../../../services/slot.service';
 import { ConfigService } from '../../../services/config.service';
 import { WebsocketService } from '../../../services/websocket.service';
 import { formatVnDate } from '../../../shared/date.util';
+import { LotTabsComponent } from '../lot-tabs.component';
 
 @Component({
   selector: 'app-admin-parking-lots',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, LotTabsComponent],
   template: `
     <div class="parking-page">
-      <h1>Quản lý bãi xe</h1>
+      <h1>Bãi xe & thiết bị</h1>
+      <app-lot-tabs />
 
       <!-- Thống kê -->
       <div class="stats-grid">
         <div class="stat-card">
-          <span>Tổng slot</span>
+          <span>Tổng số chỗ</span>
           <strong>{{ slots().length }}</strong>
         </div>
 
@@ -55,12 +57,12 @@ import { formatVnDate } from '../../../shared/date.util';
         <input
           class="search-input"
           type="text"
-          placeholder="Tìm mã slot, cảm biến..."
+          placeholder="Tìm mã chỗ, cảm biến..."
           [(ngModel)]="searchText"
         />
 
         <button
-          class="add-button"
+          class="cancel-button"
           type="button"
           [disabled]="loading() || saving()"
           (click)="loadSlots()"
@@ -74,7 +76,7 @@ import { formatVnDate } from '../../../shared/date.util';
           [disabled]="loading() || saving()"
           (click)="openAddForm()"
         >
-          + Thêm slot
+          + Thêm chỗ
         </button>
       </div>
 
@@ -90,20 +92,19 @@ import { formatVnDate } from '../../../shared/date.util';
         </p>
       }
 
-      <h2>Danh sách vị trí đỗ xe</h2>
+      
 
       @if (loading()) {
         <p>Đang tải dữ liệu...</p>
       } @else {
         <div class="table-wrapper">
-          <table>
+          <table class="stack-table">
             <thead>
               <tr>
-                <th>ID</th>
-                <th>Vị trí mạch</th>
-                <th>Mã slot</th>
-                <th>Cảm biến</th>
+                <th>Vị trí</th>
                 <th>Trạng thái</th>
+                <th>Cảm biến</th>
+                <th>Chân mạch</th>
                 <th>Khoảng cách</th>
                 <th>Cập nhật</th>
                 <th>Thao tác</th>
@@ -113,12 +114,8 @@ import { formatVnDate } from '../../../shared/date.util';
             <tbody>
               @for (slot of filteredSlots; track slot.id) {
                 <tr>
-                  <td>{{ slot.id }}</td>
-                  <td>{{ slot.hw_index != null ? 'HW #' + slot.hw_index : '—' }}</td>
-                  <td>{{ slot.code }}</td>
-                  <td>{{ slot.sensor_id || 'Chưa gán' }}</td>
-
-                  <td>
+                  <td data-label="Vị trí"><strong>{{ slot.code }}</strong></td>
+                  <td data-label="Trạng thái">
                     <span
                       class="status"
                       [class.available]="slot.status === 'AVAILABLE'"
@@ -128,17 +125,21 @@ import { formatVnDate } from '../../../shared/date.util';
                       {{ getStatusLabel(slot.status) }}
                     </span>
                   </td>
+                  <td data-label="Cảm biến">{{ slot.sensor_id || 'Chưa gán' }}</td>
+                  <td data-label="Chân mạch">{{ slot.hw_index ?? '—' }}</td>
 
-                  <td>
+                  
+
+                  <td data-label="Khoảng cách">
                     @if (slot.distance_measured === false) {
-                      — <small class="unmeasured-note">(chưa có số đo)</small>
+                      —
                     } @else {
                       {{ slot.distance_cm }} cm
                     }
                   </td>
-                  <td>{{ formatDate(slot.updated_at) }}</td>
+                  <td data-label="Cập nhật">{{ formatDate(slot.updated_at) }}</td>
 
-                  <td>
+                  <td data-label="Thao tác">
                     <div class="actions">
                       <button
                         type="button"
@@ -152,7 +153,7 @@ import { formatVnDate } from '../../../shared/date.util';
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="8" class="empty-message">
+                  <td colspan="7" class="empty-message">
                     Không tìm thấy vị trí đỗ xe.
                   </td>
                 </tr>
@@ -169,7 +170,7 @@ import { formatVnDate } from '../../../shared/date.util';
 
             <div class="modal-header">
               <h2>
-                {{ editingSlot ? 'Đổi trạng thái slot' : 'Thêm slot' }}
+                {{ editingSlot ? 'Đổi trạng thái chỗ' : 'Thêm chỗ' }}
               </h2>
 
               <button
@@ -186,7 +187,7 @@ import { formatVnDate } from '../../../shared/date.util';
 
               @if (editingSlot) {
                 <div class="form-field">
-                  <label>Mã slot</label>
+                  <label>Mã chỗ</label>
                   <input [value]="editingSlot.code" disabled />
                 </div>
 
@@ -206,14 +207,13 @@ import { formatVnDate } from '../../../shared/date.util';
                 </div>
 
                 <p class="warning-message">
-                  Chỉ ghi đè trạng thái khi cần thiết.
-                  Thao tác có thể ảnh hưởng đến quá trình vận hành bãi xe.
+                  Chỉ sửa khi cảm biến báo sai.
                 </p>
 
               } @else {
 
                 <div class="form-field">
-                  <label for="slot-code">Mã slot *</label>
+                  <label for="slot-code">Mã chỗ *</label>
                   <input
                     id="slot-code"
                     name="code"
@@ -226,7 +226,7 @@ import { formatVnDate } from '../../../shared/date.util';
 
                 <div class="form-field">
                   <label for="slot-hw-index">
-                    Chỉ số phần cứng (hw_index: 1..{{ maxHardwareSlots }}) *
+                    Chân mạch *
                   </label>
                   <select
                     id="slot-hw-index"
@@ -237,7 +237,7 @@ import { formatVnDate } from '../../../shared/date.util';
                   >
                     @for (idx of hardwareIndexOptions; track idx) {
                       <option [ngValue]="idx">
-                        Vị trí phần cứng #{{ idx }}
+                        Cảm biến số {{ idx }}
                       </option>
                     }
                   </select>
@@ -295,7 +295,6 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .parking-page {
-      padding: 28px 24px 40px;
       color: #263445;
     }
 
@@ -325,7 +324,7 @@ import { formatVnDate } from '../../../shared/date.util';
       border: 1px solid #d8dde2;
       border-radius: 6px;
       outline: none;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .search-input:focus {
@@ -342,9 +341,9 @@ import { formatVnDate } from '../../../shared/date.util';
       padding: 0 17px;
       border: none;
       border-radius: 6px;
-      background: #354555;
+      background: var(--brand);
       color: #fff;
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 600;
       white-space: nowrap;
     }
@@ -359,7 +358,7 @@ import { formatVnDate } from '../../../shared/date.util';
       min-width: 700px;
       border-collapse: collapse;
       background: #fff;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     th {
@@ -377,7 +376,7 @@ import { formatVnDate } from '../../../shared/date.util';
 
     .status {
       color: #28734f;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .status.full {
@@ -396,7 +395,7 @@ import { formatVnDate } from '../../../shared/date.util';
       border: none;
       background: transparent;
       color: #354555;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .actions .delete-action {
@@ -406,7 +405,7 @@ import { formatVnDate } from '../../../shared/date.util';
     .empty-message {
       padding: 30px;
       text-align: center;
-      color: #89929b;
+      color: #64748b;
     }
 
     .modal-overlay {
@@ -456,18 +455,18 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .form-field label {
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 600;
     }
 
     .form-field input {
       width: 100%;
-      height: 42px;
+      height: 44px;
       padding: 0 11px;
       border: 1px solid #d8dde2;
       border-radius: 6px;
       outline: none;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .form-grid {
@@ -478,7 +477,7 @@ import { formatVnDate } from '../../../shared/date.util';
 
     .error-message {
       color: #b42318;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .modal-actions {
@@ -493,7 +492,7 @@ import { formatVnDate } from '../../../shared/date.util';
       min-height: 40px;
       padding: 0 15px;
       border-radius: 6px;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .cancel-button {
@@ -504,14 +503,11 @@ import { formatVnDate } from '../../../shared/date.util';
 
     .save-button {
       border: none;
-      background: #354555;
+      background: var(--brand);
       color: #fff;
     }
 
     @media (max-width: 600px) {
-      .parking-page {
-        padding: 20px 14px;
-      }
 
       h1 {
         font-size: 20px;
@@ -520,6 +516,8 @@ import { formatVnDate } from '../../../shared/date.util';
       .toolbar {
         flex-direction: column;
       }
+
+      .search-input { flex: none; }
 
       .add-button {
         width: 100%;
@@ -544,7 +542,7 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .stat-card span {
-      font-size: 12px;
+      font-size: 14px;
       color: #64748b;
     }
 
@@ -566,28 +564,28 @@ import { formatVnDate } from '../../../shared/date.util';
 
     .form-field select {
       width: 100%;
-      height: 42px;
+      height: 44px;
       padding: 0 11px;
       border: 1px solid #d8dde2;
       border-radius: 6px;
       background: #fff;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .success-message {
       color: #15803d;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .warning-message {
       color: #b45309;
-      font-size: 12px;
+      font-size: 14px;
       line-height: 1.5;
     }
 
     .unmeasured-note {
       color: #64748b;
-      font-size: 11px;
+      font-size: 13px;
     }
 
     button:disabled {
@@ -600,6 +598,10 @@ import { formatVnDate } from '../../../shared/date.util';
         grid-template-columns: repeat(2, 1fr);
       }
     }
+
+    h1 { margin: 0 0 18px; font-size: 24px; }
+    .toolbar .cancel-button, .toolbar .add-button { min-height: 44px; }
+    .actions button { min-height: 36px; padding: 0 12px; border: 1px solid #d8dde2; border-radius: 6px; background: #fff; }
   `]
 })
 
@@ -689,7 +691,7 @@ export class ParkingLotsComponent implements OnInit {
 
       error: (err) => {
         this.errorMessage.set(
-          this.getErrorMessage(err, 'Không thể tải danh sách slot.')
+          this.getErrorMessage(err, 'Không thể tải danh sách chỗ.')
         );
 
         this.loading.set(false);
@@ -802,7 +804,7 @@ export class ParkingLotsComponent implements OnInit {
     const code = this.formData.code.trim();
 
     if (!code) {
-      this.formMessage.set('Vui lòng nhập mã slot.');
+      this.formMessage.set('Vui lòng nhập mã chỗ.');
       return;
     }
 
@@ -827,7 +829,7 @@ export class ParkingLotsComponent implements OnInit {
         this.saving.set(false);
         this.closeForm();
 
-        this.successMessage.set('Thêm slot thành công.');
+        this.successMessage.set('Thêm chỗ thành công.');
 
         this.loadSlots();
       },
@@ -836,7 +838,7 @@ export class ParkingLotsComponent implements OnInit {
         this.saving.set(false);
 
         this.formMessage.set(
-          this.getErrorMessage(err, 'Không thể tạo slot.')
+          this.getErrorMessage(err, 'Không thể tạo chỗ.')
         );
       }
     });
@@ -904,7 +906,7 @@ export class ParkingLotsComponent implements OnInit {
 
   formatDate(value?: string | null): string {
     if (!value) return 'Chưa cập nhật';
-    return formatVnDate(value, true);
+    return formatVnDate(value);
   }
 
   private getErrorMessage(
@@ -917,7 +919,7 @@ export class ParkingLotsComponent implements OnInit {
     };
 
     if (httpErr?.status === 0) {
-      return 'Không thể kết nối đến Backend.';
+      return 'Không kết nối được máy chủ.';
     }
 
     if (httpErr?.status === 401) {

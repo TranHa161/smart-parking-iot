@@ -145,3 +145,13 @@ export interface BarrierControlResponse {
   actor_id: number | null;
   command_sent: boolean;
 }
+
+// Bản tin MQTT/USB giữa máy chủ và mạch
+export interface MqttMessage {
+  id: number;
+  time: string;
+  direction: 'UP' | 'DOWN';
+  source: 'MQTT' | 'USB';
+  topic: string;
+  payload: string;
+}

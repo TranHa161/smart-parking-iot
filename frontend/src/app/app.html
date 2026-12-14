@@ -1,6 +1,7 @@
 @if (authService?.connectionError(); as errorMsg) {
   <div class="global-connection-banner" role="alert">
     <span>{{ errorMsg }}</span>
+    <button type="button" (click)="reload()">Thử lại</button>
     <button
       type="button"
       aria-label="Đóng thông báo lỗi kết nối"
@@ -11,3 +12,4 @@
   </div>
 }
 <router-outlet />
+<app-confirm-dialog />

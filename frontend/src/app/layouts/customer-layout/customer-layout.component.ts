@@ -65,7 +65,7 @@ import { WebsocketService } from '../../services/websocket.service';
               routerLinkActive="active"
             >
               <i class="pi pi-history"></i>
-              <span>Lịch sử gửi xe</span>
+              <span>Lịch sử</span>
             </a>
 
             <a
@@ -73,7 +73,7 @@ import { WebsocketService } from '../../services/websocket.service';
               routerLinkActive="active"
             >
               <i class="pi pi-user"></i>
-              <span>Tài khoản</span>
+              <span>Hồ sơ</span>
             </a>
           }
 
@@ -110,87 +110,14 @@ import { WebsocketService } from '../../services/websocket.service';
 
         <!-- REALTIME STATUS -->
 
-        <div class="customer-realtime">
-
-          <div class="realtime-heading">
-
-            <i class="pi pi-wifi"></i>
-
-            <span>Kết nối hệ thống</span>
-
-          </div>
-
-          <div
-            class="realtime-status"
-            role="status"
-          >
-
-            <span
-              class="realtime-dot"
-              [class.connected]="
-                websocketService.status() === 'CONNECTED'
-              "
-              [class.connecting]="
-                websocketService.status() === 'CONNECTING' ||
-                websocketService.status() === 'RECONNECTING'
-              "
-              [class.disconnected]="
-                websocketService.status() === 'DISCONNECTED' ||
-                websocketService.status() === 'UNAUTHORIZED'
-              "
-            ></span>
-
-            <span>{{ realtimeLabel }}</span>
-
-          </div>
-
-          <p class="realtime-description">
-
-            @switch (websocketService.status()) {
-
-              @case ('CONNECTED') {
-                Đang nhận thông tin bãi xe theo thời gian thực.
-              }
-
-              @case ('CONNECTING') {
-                Đang thiết lập kết nối với hệ thống.
-              }
-
-              @case ('RECONNECTING') {
-                Hệ thống đang thử kết nối lại.
-              }
-
-              @case ('UNAUTHORIZED') {
-                Không thể thiết lập kết nối Realtime.
-              }
-
-              @default {
-                Thông tin bãi xe có thể chưa được cập nhật.
-              }
-
-            }
-
-          </p>
-
-          @if (
-            websocketService.status() === 'DISCONNECTED' ||
-            websocketService.status() === 'UNAUTHORIZED'
-          ) {
-
-            <button
-              type="button"
-              class="reconnect-button"
-              (click)="reconnect()"
-            >
-
-              <i class="pi pi-refresh"></i>
-
-              Kết nối lại
-
-            </button>
-
-          }
-
+        <div class="customer-realtime" role="status">
+          <span
+            class="realtime-dot"
+            [class.connected]="websocketService.status() === 'CONNECTED'"
+            [class.connecting]="websocketService.status() === 'CONNECTING' || websocketService.status() === 'RECONNECTING'"
+            [class.disconnected]="websocketService.status() === 'DISCONNECTED' || websocketService.status() === 'UNAUTHORIZED'"
+          ></span>
+          {{ realtimeLabel }}
         </div>
 
       </aside>
@@ -199,24 +126,11 @@ import { WebsocketService } from '../../services/websocket.service';
 
       <main class="customer-main">
 
-        @if (
-          websocketService.status() !== 'CONNECTED'
-        ) {
-
-          <div
-            class="realtime-warning"
-            role="status"
-          >
-
-            <i class="pi pi-info-circle"></i>
-
-            <span>
-              Kết nối Realtime chưa sẵn sàng.
-              Vui lòng kiểm tra tình trạng chỗ trống trước khi đặt chỗ.
-            </span>
-
+        @if (connectionLost) {
+          <div class="realtime-warning" role="status">
+            <span>Mất kết nối, số chỗ trống có thể đã cũ.</span>
+            <button type="button" class="reconnect-button" (click)="reconnect()">Kết nối lại</button>
           </div>
-
         }
 
         <router-outlet />
@@ -259,6 +173,11 @@ export class CustomerLayoutComponent implements OnInit, OnDestroy {
       default:
         return 'Mất kết nối';
     }
+  }
+
+  get connectionLost(): boolean {
+    const status = this.websocketService.status();
+    return status !== 'CONNECTED' && status !== 'CONNECTING';
   }
 
   reconnect(): void {

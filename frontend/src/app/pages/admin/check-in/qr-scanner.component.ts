@@ -12,24 +12,13 @@ type QrDetector = {
       <button
         type="button"
         class="scanner-btn scanner-btn-primary"
-        [disabled]="cameraActive()"
-        aria-label="Mở camera quét mã QR"
-        (click)="startCamera(preview)">
-        <i class="pi pi-camera" aria-hidden="true"></i>
-        <span>Mở camera</span>
-      </button>
-      <button
-        type="button"
-        class="scanner-btn"
-        [disabled]="!cameraActive()"
-        aria-label="Tắt camera quét mã QR"
-        (click)="stopCamera()">
-        <i class="pi pi-times" aria-hidden="true"></i>
-        <span>Tắt camera</span>
+        (click)="cameraActive() ? stopCamera() : startCamera(preview)">
+        <i class="pi" [class.pi-camera]="!cameraActive()" [class.pi-times]="cameraActive()" aria-hidden="true"></i>
+        <span>{{ cameraActive() ? 'Tắt camera' : 'Quét QR' }}</span>
       </button>
       <label class="scanner-btn scanner-file-label">
         <i class="pi pi-image" aria-hidden="true"></i>
-        <span>Đọc mã QR từ ảnh</span>
+        <span>Chọn ảnh</span>
         <input
           type="file"
           accept="image/*"
@@ -58,12 +47,13 @@ type QrDetector = {
       display: inline-flex;
       align-items: center;
       gap: 0.4rem;
-      padding: 0.45rem 0.8rem;
-      border-radius: 0.5rem;
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 12px;
       border: 1px solid #cbd5e1;
       background: #ffffff;
       color: #0f172a;
-      font-size: 0.85rem;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -76,14 +66,31 @@ type QrDetector = {
       opacity: 0.5;
       cursor: not-allowed;
     }
+    .scanner-file-label {
+      position: relative;
+    }
     .scanner-file-label input {
-      display: none;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .scanner-file-label:focus-within {
+      outline: 2px solid #0f766e;
+      outline-offset: 2px;
     }
     video {
       max-width: 100%;
       margin-top: 0.5rem;
       border-radius: 0.5rem;
       border: 1px solid #cbd5e1;
+    }
+    @media (max-width: 760px) {
+      .scanner-btn { flex: 1 1 100%; justify-content: center; }
+      .scanner-btn-primary { min-height: 60px; font-size: 18px; }
+      video { display: block; width: 100%; max-height: 60vh; object-fit: cover; }
+      video[hidden] { display: none; }
     }
     .scanner-message {
       margin: 0.5rem 0 0;
@@ -204,7 +211,7 @@ export class QrScannerComponent {
       }
     } catch {
       if (id === this.scanId) {
-        this.setError('Không thể đọc mã QR từ ảnh. Bạn có thể nhập mã trực tiếp.');
+        this.setError('Không thể đọc mã QR từ ảnh. Hãy thử ảnh khác hoặc dùng camera.');
       }
     } finally {
       bitmap?.close?.();
@@ -291,7 +298,7 @@ export class QrScannerComponent {
   private accept(token: string): void {
     this.stopCamera();
     this.scanned.emit(token);
-    this.setInfo('Đã đọc mã QR thành công. Quẹt thẻ RFID hoặc chọn thẻ để cấp cho khách.');
+    this.setInfo('');
   }
 
   private setInfo(msg: string): void {

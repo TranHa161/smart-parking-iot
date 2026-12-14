@@ -16,9 +16,7 @@ import {
   ActivatedRoute
 } from '@angular/router';
 
-import { ButtonModule } from 'primeng/button';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { ConfirmationService } from 'primeng/api';
+import { ConfirmService } from '../../shared/confirm.service';
 
 import {
   Subject,
@@ -49,12 +47,9 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
   imports: [
     CommonModule,
-    RouterLink,
-    ButtonModule,
-    ConfirmDialogModule
+    RouterLink
   ],
 
-  providers: [ConfirmationService],
 
   template: `
     <div class="shell">
@@ -63,118 +58,36 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
         <!-- PAGE HEADER -->
 
-        <div class="eyebrow">
-          THÔNG TIN ĐẶT CHỖ
+        
+
+        <div class="page-header">
+          <h1>{{ bookingId() ? 'Vé BK-' + bookingId() : 'Vé đặt chỗ' }}</h1>
+          <button
+            type="button"
+            class="refresh"
+            aria-label="Làm mới"
+            title="Làm mới"
+            [disabled]="loading() || cancelling() || !bookingId()"
+            (click)="loadBooking()"
+          >
+            <i class="pi pi-refresh" [class.pi-spin]="loading()"></i>
+          </button>
         </div>
 
-        <h1>
-
-          {{
-            booking()?.status === 'PENDING' &&
-            !expired()
-              ? 'Đặt chỗ thành công!'
-              : 'Thông tin đặt chỗ'
-          }}
-
-        </h1>
-
-        <p class="lead">
-
-          Theo dõi thông tin đặt chỗ và
-          trạng thái check-in của bạn.
-
-        </p>
+        
 
         <!-- REALTIME STATUS -->
 
-        <div class="confirmation-realtime">
-
-          <div class="realtime-status">
-
-            <span
-              class="realtime-dot"
-              [class.online]="
-                websocketService.status() === 'CONNECTED'
-              "
-            ></span>
-
-            <strong>{{ realtimeLabel }}</strong>
-
-          </div>
-
-          @if (lastUpdated()) {
-
-            <span>
-
-              Đồng bộ:
-              {{ formatDate(lastUpdated()) }}
-
-            </span>
-
-          }
-
-          <button
-            pButton
-            type="button"
-            severity="secondary"
-            [outlined]="true"
-            [disabled]="
-              loading() ||
-              cancelling() ||
-              !bookingId()
-            "
-            (click)="loadBooking()"
-          >
-
-            <i
-              class="pi pi-refresh"
-              [class.pi-spin]="loading()"
-            ></i>
-
-            Làm mới
-
-          </button>
-
-        </div>
+        
 
         <!-- CONNECTION WARNING -->
 
-        @if (
-          websocketService.status() !== 'CONNECTED'
-        ) {
-
-          <div class="confirmation-warning">
-
-            <i class="pi pi-info-circle"></i>
-
-            Realtime chưa kết nối.
-            Hệ thống sẽ đồng bộ qua HTTP.
-
-          </div>
-
-        }
+        
 
         <!-- LOAD ERROR -->
 
         @if (loadError()) {
-
-          <div class="confirmation-error" role="alert">
-
-            <strong>
-              Không thể đồng bộ thông tin đặt chỗ
-            </strong>
-
-            <p>{{ loadError() }}</p>
-
-            <span>
-
-              Vui lòng làm mới dữ liệu
-              để kiểm tra trạng thái hiện tại.
-
-            </span>
-
-          </div>
-
+          <div class="confirmation-error" role="alert">{{ loadError() }} Hãy bấm làm mới.</div>
         }
 
         <!-- ACTION MESSAGE -->
@@ -194,103 +107,94 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
         <!-- LOADING -->
 
-        @if (loading()) {
-
-          <div class="confirmation-loading">
-
-            <i class="pi pi-spin pi-spinner"></i>
-
-            Đang cập nhật thông tin đặt chỗ...
-
-          </div>
-
+        @if (loading() && !booking()) {
+          <p class="lead">Đang tải...</p>
         }
 
         @if (booking(); as currentBooking) {
 
           <!-- STEPPER -->
 
-          <div class="stepper">
-
-            <div class="step done">
-
-              <span class="step-num">
-                <i class="pi pi-check"></i>
-              </span>
-
-              <span>Chọn thông tin</span>
-
-            </div>
-
-            <div class="step-line"></div>
-
-            <div class="step done">
-
-              <span class="step-num">
-                <i class="pi pi-check"></i>
-              </span>
-
-              <span>Xác nhận</span>
-
-            </div>
-
-            <div class="step-line"></div>
-
-            <div class="step active">
-
-              <span class="step-num">3</span>
-
-              <span>Mã QR</span>
-
-            </div>
-
-          </div>
+          
 
           <div class="qr-layout">
 
-            <!-- BOOKING INFORMATION -->
+            <aside class="panel qr-panel">
 
-            <section class="panel">
+              
 
-              <div class="booking-heading">
+              <h2>
 
-                <span class="brand-mark">
+                {{
+                  showQr()
+                    ? 'Đưa mã này cho bảo vệ'
+                    : 'Trạng thái'
+                }}
 
-                  <i class="pi pi-calendar"></i>
+              </h2>
 
-                </span>
+              @if (showQr()) {
 
-                <div>
+                <img
+                  class="qr-image"
+                  [src]="currentBooking.qr_code_base64"
+                  alt="Mã QR đặt chỗ"
+                />
 
-                  <h2>Thông tin đặt chỗ</h2>
+                
 
-                  <span class="lead">
+                <div class="qr-countdown" [class.danger]="remainingSeconds() <= 60">{{ countdownText() }}</div>
 
-                    Thông tin từ hệ thống.
+                <p class="lead">
 
-                  </span>
+                  Thời gian giữ chỗ còn lại
+
+                </p>
+
+              } @else {
+
+                <div class="qr-placeholder">
+
+                  <i
+                    class="pi"
+                    [ngClass]="
+                      getStatusIcon(currentBooking.status)
+                    "
+                  ></i>
+
+                  <strong>
+
+                    {{
+                      expired()
+                        ? 'Đã hết thời gian sử dụng QR'
+                        : getStatusText(currentBooking.status)
+                    }}
+
+                  </strong>
+
+                  
 
                 </div>
 
-              </div>
+              }
 
-              <div class="summary-row">
+              
 
-                <span>Mã đặt chỗ</span>
+              
 
-                <strong>
-                  BK-{{ currentBooking.id }}
-                </strong>
+              <!-- CHECK-IN PROGRESS -->
 
-              </div>
+              
 
-              <div class="summary-row">
+            </aside>
 
-                <span>Bãi xe</span>
+            <section class="panel">
 
-                <strong>Smart Parking IoT</strong>
+              
 
-              </div>
+              
+
+              
 
               <div class="summary-row">
 
@@ -300,7 +204,7 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
                   {{
                     currentBooking.slot_code ||
-                    ('Slot ' + currentBooking.slot_id)
+                    ('Chỗ ' + currentBooking.slot_id)
                   }}
 
                 </strong>
@@ -309,7 +213,7 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
               <div class="summary-row">
 
-                <span>Biển số xe</span>
+                <span>Biển số</span>
 
                 <strong>
 
@@ -322,21 +226,11 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
               </div>
 
-              <div class="summary-row">
-
-                <span>Số điện thoại</span>
-
-                <strong>
-
-                  {{ currentBooking.phone_number }}
-
-                </strong>
-
-              </div>
+              
 
               <div class="summary-row">
 
-                <span>Trạng thái đặt chỗ</span>
+                <span>Trạng thái</span>
 
                 <strong
                   class="booking-status"
@@ -351,21 +245,11 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
               </div>
 
-              <div class="summary-row">
-
-                <span>Thời gian đặt</span>
-
-                <strong>
-
-                  {{ formatDate(currentBooking.created_at) }}
-
-                </strong>
-
-              </div>
+              
 
               <div class="summary-row">
 
-                <span>Hạn sử dụng QR</span>
+                <span>Giữ đến</span>
 
                 <strong>
 
@@ -381,7 +265,7 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
                 <div class="summary-row">
 
-                  <span>Trạng thái gửi xe</span>
+                  <span>Lượt gửi xe</span>
 
                   <strong>
 
@@ -401,7 +285,7 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
                 <div class="summary-row">
 
-                  <span>Thời gian vào</span>
+                  <span>Giờ vào</span>
 
                   <strong>
 
@@ -417,7 +301,7 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
                 <div class="summary-row">
 
-                  <span>Thời gian ra</span>
+                  <span>Giờ ra</span>
 
                   <strong>
 
@@ -433,7 +317,7 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
                 <div class="summary-row">
 
-                  <span>Phí gửi xe ghi nhận</span>
+                  <span>Phí gửi xe</span>
 
                   <strong>
 
@@ -447,39 +331,7 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
               <!-- COUNTDOWN -->
 
-              @if (currentBooking.status === 'PENDING') {
-
-                <div
-                  class="countdown-box"
-                  [class.countdown-danger]="
-                    remainingSeconds() <= 60
-                  "
-                >
-
-                  <span>
-
-                    <i class="pi pi-clock"></i>
-
-                    Thời gian sử dụng QR còn lại
-
-                  </span>
-
-                  <strong>{{ countdownText() }}</strong>
-
-                  @if (expired()) {
-
-                    <small>
-
-                      Đang kiểm tra trạng thái hết hạn
-                      với Backend.
-
-                    </small>
-
-                  }
-
-                </div>
-
-              }
+              
 
               <!-- STATUS INFORMATION -->
 
@@ -493,15 +345,97 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
               <!-- ACTIONS -->
 
+              <div class="checkin-progress">
+
+                <div class="progress-item completed">
+
+                  <span class="progress-icon">
+
+                    <i class="pi pi-check"></i>
+
+                  </span>
+
+                  <div>
+
+                    <strong>Đã đặt chỗ</strong>
+
+                  </div>
+
+                </div>
+
+                <div
+                  class="progress-item"
+                  [class.completed]="
+                    currentBooking.status === 'VERIFIED' ||
+                    currentBooking.status === 'CHECKED_IN'
+                  "
+                >
+
+                  <span class="progress-icon">
+
+                    <i class="pi pi-qrcode"></i>
+
+                  </span>
+
+                  <div>
+
+                    <strong>Bảo vệ quét QR</strong>
+
+                  </div>
+
+                </div>
+
+                <div
+                  class="progress-item"
+                  [class.completed]="
+                    currentBooking.status === 'CHECKED_IN'
+                  "
+                >
+
+                  <span class="progress-icon">
+
+                    <i class="pi pi-car"></i>
+
+                  </span>
+
+                  <div>
+
+                    <strong>Xe vào bãi</strong>
+
+                  </div>
+
+                </div>
+
+                <div
+                  class="progress-item"
+                  [class.completed]="
+                    currentBooking.session_status === 'EXITED'
+                  "
+                >
+
+                  <span class="progress-icon">
+
+                    <i class="pi pi-sign-out"></i>
+
+                  </span>
+
+                  <div>
+
+                    <strong>Xe ra, thanh toán</strong>
+
+                  </div>
+
+                </div>
+
+              </div>
+
               <div class="booking-actions">
 
                 @if (currentBooking.status === 'PENDING') {
 
                   <button
-                    pButton
+                    class="app-button outlined danger"
                     type="button"
-                    severity="danger"
-                    [outlined]="true"
                     [disabled]="!canCancel()"
                     (click)="cancelBooking()"
                   >
@@ -528,9 +462,8 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
                 @if (canCreateNewBooking()) {
 
                   <button
-                    pButton
+                    class="app-button"
                     type="button"
-                    icon="pi pi-plus"
                     [disabled]="cancelling()"
                     (click)="newBooking()"
                   >
@@ -539,230 +472,13 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
                 }
 
-                <button
-                  pButton
-                  type="button"
-                  icon="pi pi-history"
-                  severity="secondary"
-                  [outlined]="true"
-                  routerLink="/history"
-                >
-                  Lịch sử
-                </button>
+                
 
-                <button
-                  pButton
-                  type="button"
-                  icon="pi pi-home"
-                  severity="secondary"
-                  [outlined]="true"
-                  routerLink="/home"
-                >
-                  Về trang chủ
-                </button>
+                
 
               </div>
 
             </section>
-
-            <!-- QR PANEL -->
-
-            <aside class="panel qr-panel">
-
-              <div class="eyebrow">
-                MÃ CHECK-IN
-              </div>
-
-              <h2>
-
-                {{
-                  showQr()
-                    ? 'Quét mã tại cổng'
-                    : 'Trạng thái check-in'
-                }}
-
-              </h2>
-
-              @if (showQr()) {
-
-                <img
-                  class="qr-image"
-                  [src]="currentBooking.qr_code_base64"
-                  alt="Mã QR đặt chỗ"
-                />
-
-                <div class="qr-valid">
-
-                  <i class="pi pi-check-circle"></i>
-
-                  Mã QR đang khả dụng
-
-                </div>
-
-                <div class="qr-countdown">
-
-                  {{ countdownText() }}
-
-                </div>
-
-                <p class="lead">
-
-                  Xuất trình mã QR cho nhân viên
-                  để xác minh và nhận thẻ RFID.
-
-                </p>
-
-              } @else {
-
-                <div class="qr-placeholder">
-
-                  <i
-                    class="pi"
-                    [ngClass]="
-                      getStatusIcon(currentBooking.status)
-                    "
-                  ></i>
-
-                  <strong>
-
-                    {{
-                      expired()
-                        ? 'Đã hết thời gian sử dụng QR'
-                        : getStatusText(currentBooking.status)
-                    }}
-
-                  </strong>
-
-                  <small>
-
-                    {{
-                      currentBooking.status === 'PENDING'
-                        ? 'Mã QR hiện không khả dụng.'
-                        : 'Mã QR không còn cần thiết.'
-                    }}
-
-                  </small>
-
-                </div>
-
-              }
-
-              <div class="booking-code">
-
-                BK-{{ currentBooking.id }}
-
-              </div>
-
-              @if (showQr()) {
-
-                <p
-                  class="lead"
-                  style="font-size:12px;margin-top:14px"
-                >
-
-                  Không chia sẻ mã QR với người khác.
-
-                </p>
-
-              }
-
-              <!-- CHECK-IN PROGRESS -->
-
-              <div class="checkin-progress">
-
-                <h3>Tiến trình gửi xe</h3>
-
-                <div class="progress-item completed">
-
-                  <span class="progress-icon">
-
-                    <i class="pi pi-check"></i>
-
-                  </span>
-
-                  <div>
-
-                    <strong>Đăng ký đặt chỗ</strong>
-
-                    <small>Đã tạo thông tin đặt chỗ</small>
-
-                  </div>
-
-                </div>
-
-                <div
-                  class="progress-item"
-                  [class.completed]="
-                    currentBooking.status === 'VERIFIED' ||
-                    currentBooking.status === 'CHECKED_IN'
-                  "
-                >
-
-                  <span class="progress-icon">
-
-                    <i class="pi pi-qrcode"></i>
-
-                  </span>
-
-                  <div>
-
-                    <strong>Xác minh QR</strong>
-
-                    <small>Nhân viên xác minh và cấp RFID</small>
-
-                  </div>
-
-                </div>
-
-                <div
-                  class="progress-item"
-                  [class.completed]="
-                    currentBooking.status === 'CHECKED_IN'
-                  "
-                >
-
-                  <span class="progress-icon">
-
-                    <i class="pi pi-car"></i>
-
-                  </span>
-
-                  <div>
-
-                    <strong>Check-in</strong>
-
-                    <small>Quẹt RFID tại cổng vào</small>
-
-                  </div>
-
-                </div>
-
-                <div
-                  class="progress-item"
-                  [class.completed]="
-                    currentBooking.session_status === 'EXITED'
-                  "
-                >
-
-                  <span class="progress-icon">
-
-                    <i class="pi pi-sign-out"></i>
-
-                  </span>
-
-                  <div>
-
-                    <strong>Hoàn thành gửi xe</strong>
-
-                    <small>Thanh toán và xác nhận ra bãi</small>
-
-                  </div>
-
-                </div>
-
-              </div>
-
-            </aside>
 
           </div>
 
@@ -784,7 +500,6 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
             </h2>
 
             <p class="lead">
-
               {{
                 bookingId()
                   ? 'Không thể hiển thị thông tin đặt chỗ.'
@@ -796,19 +511,16 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
             <div class="booking-actions">
 
               <button
-                pButton
+                class="app-button"
                 type="button"
-                icon="pi pi-calendar"
                 (click)="newBooking()"
               >
-                Đăng ký đặt chỗ
+                Đặt chỗ
               </button>
 
               <button
-                pButton
+                class="app-button outlined"
                 type="button"
-                severity="secondary"
-                [outlined]="true"
                 routerLink="/history"
               >
                 Xem lịch sử
@@ -822,63 +534,18 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
       </main>
 
-      <p-confirmdialog />
-
     </div>
   `,
 
   styles: [`
 
-    .confirmation-realtime {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px 20px;
-      padding: 12px 15px;
-      margin: 20px 0;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      background: #f8fafc;
-      color: #64748b;
-      font-size: 12px;
-    }
-
-    .confirmation-realtime button {
-      margin-left: auto;
-    }
-
-    .realtime-status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .realtime-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #d97706;
-    }
-
-    .realtime-dot.online {
-      background: #16a34a;
-    }
-
-    .confirmation-warning,
     .confirmation-error,
-    .confirmation-message,
-    .confirmation-loading {
+    .confirmation-message {
       padding: 14px 16px;
       margin: 14px 0;
       border-radius: 8px;
-      font-size: 13px;
+      font-size: 14px;
       line-height: 1.6;
-    }
-
-    .confirmation-warning {
-      color: #92400e;
-      background: #fffbeb;
-      border: 1px solid #fde68a;
     }
 
     .confirmation-error,
@@ -894,26 +561,10 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
       border: 1px solid #bbf7d0;
     }
 
-    .confirmation-loading {
-      color: #475569;
-      background: #f1f5f9;
-    }
-
-    .booking-heading {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-
-    .booking-heading h2 {
-      margin-bottom: 4px;
-    }
-
     .booking-status {
       padding: 6px 10px;
       border-radius: 6px;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .status-pending {
@@ -941,39 +592,6 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
       background: #f1f5f9;
     }
 
-    .countdown-box {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 10px;
-      padding: 22px;
-      margin: 22px 0;
-      border: 1px solid #bbf7d0;
-      border-radius: 10px;
-      background: #f0fdf4;
-      color: #15803d;
-    }
-
-    .countdown-box span {
-      font-size: 13px;
-    }
-
-    .countdown-box strong {
-      font-size: 38px;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .countdown-box small {
-      text-align: center;
-      font-size: 12px;
-    }
-
-    .countdown-box.countdown-danger {
-      color: #b91c1c;
-      background: #fef2f2;
-      border-color: #fecaca;
-    }
-
     .booking-actions {
       display: flex;
       align-items: center;
@@ -989,12 +607,6 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
       height: auto;
       margin: 22px auto;
       object-fit: contain;
-    }
-
-    .qr-valid {
-      color: #15803d;
-      font-size: 13px;
-      font-weight: 600;
     }
 
     .qr-countdown {
@@ -1031,17 +643,12 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
       text-align: left;
     }
 
-    .checkin-progress h3 {
-      margin-bottom: 22px;
-      font-size: 16px;
-    }
-
     .progress-item {
       display: flex;
       align-items: center;
       gap: 12px;
       margin-bottom: 20px;
-      color: #94a3b8;
+      color: #64748b;
     }
 
     .progress-icon {
@@ -1056,13 +663,7 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
     .progress-item strong {
       display: block;
-      font-size: 13px;
-    }
-
-    .progress-item small {
-      display: block;
-      margin-top: 4px;
-      font-size: 11px;
+      font-size: 14px;
     }
 
     .progress-item.completed {
@@ -1079,10 +680,6 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
     @media (max-width: 600px) {
 
-      .confirmation-realtime button {
-        margin-left: 0;
-      }
-
       .booking-actions {
         align-items: stretch;
       }
@@ -1093,6 +690,19 @@ import { formatVnDate, parseApiDate } from '../../shared/date.util';
 
     }
 
+    .page-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+    h1 { margin: 0; }
+    .refresh { width: 44px; height: 44px; border: 1px solid #cbd5e1; background: #fff; color: var(--ink); cursor: pointer; }
+    .qr-layout { grid-template-columns: 360px minmax(0, 1fr); }
+    .qr-image { width: 260px; }
+    .qr-countdown { font-size: 40px; color: var(--brand); margin-bottom: 4px; }
+    .qr-countdown.danger { color: #b91c1c; }
+    .checkin-progress { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .progress-item { flex-direction: column; text-align: center; gap: 8px; margin: 0; color: #64748b; }
+
+    @media (max-width: 850px) {
+      .qr-layout { grid-template-columns: 1fr; }
+    }
   `]
 
 })
@@ -1112,7 +722,7 @@ export class ConfirmationComponent implements OnInit {
 
   private readonly bookingService = inject(BookingService);
 
-  private readonly confirmationService = inject(ConfirmationService);
+  private readonly confirmationService = inject(ConfirmService);
 
   readonly websocketService = inject(WebsocketService);
 
@@ -1157,9 +767,6 @@ export class ConfirmationComponent implements OnInit {
   readonly message = signal('');
 
   readonly isError = signal(false);
-
-  readonly lastUpdated =
-    signal<string | null>(null);
 
   // ==========================
   // COMPUTED STATE
@@ -1295,9 +902,7 @@ export class ConfirmationComponent implements OnInit {
 
       return (
 
-        'Đồng hồ giữ chỗ đã kết thúc. ' +
-
-        'Đang chờ xác nhận trạng thái từ Backend.'
+        'Đã hết thời gian giữ chỗ.'
 
       );
 
@@ -1309,9 +914,7 @@ export class ConfirmationComponent implements OnInit {
 
         return (
 
-          'Vui lòng xuất trình mã QR cho nhân viên ' +
-
-          'trước khi hết thời hạn giữ chỗ.'
+          'Đưa mã QR cho bảo vệ trước khi hết giờ giữ chỗ.'
 
         );
 
@@ -1520,30 +1123,6 @@ export class ConfirmationComponent implements OnInit {
   }
 
   // ==========================
-  // REALTIME STATUS
-  // ==========================
-
-  get realtimeLabel(): string {
-
-    switch (this.websocketService.status()) {
-
-      case 'CONNECTED':
-        return 'Realtime đang hoạt động';
-
-      case 'CONNECTING':
-        return 'Đang kết nối';
-
-      case 'RECONNECTING':
-        return 'Đang kết nối lại';
-
-      default:
-        return 'Realtime chưa kết nối';
-
-    }
-
-  }
-
-  // ==========================
   // REFRESH PIPELINE
   // ==========================
 
@@ -1682,12 +1261,6 @@ export class ConfirmationComponent implements OnInit {
           this.bookingReady.set(
 
             !this.refreshPending
-
-          );
-
-          this.lastUpdated.set(
-
-            new Date().toISOString()
 
           );
 
@@ -2167,9 +1740,9 @@ export class ConfirmationComponent implements OnInit {
       header: 'Xác nhận hủy đặt chỗ',
       message:
         `Bạn có chắc chắn muốn hủy đặt chỗ BK-${booking.id}? ` +
-        'Vị trí đang giữ sẽ được giải phóng nếu Backend xác nhận hủy thành công.',
-      icon: 'pi pi-exclamation-triangle',
+        'Vị trí đang giữ sẽ được giải phóng nếu máy chủ xác nhận hủy thành công.',
       acceptLabel: 'Hủy đặt chỗ',
+      danger: true,
       rejectLabel: 'Đóng',
       accept: () => {
         this.executeCancelBooking(booking);
@@ -2453,13 +2026,13 @@ export class ConfirmationComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      return 'Không thể kết nối Backend.';
+      return 'Không kết nối được máy chủ.';
 
     }
 
     if (httpErr?.name === 'TimeoutError') {
 
-      return 'Backend phản hồi quá thời gian chờ.';
+      return 'Máy chủ phản hồi quá lâu.';
 
     }
 

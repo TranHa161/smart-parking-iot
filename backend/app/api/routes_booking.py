@@ -11,9 +11,12 @@ from app.schemas.schemas import (
     BookingCreate,
     BookingResponse,
     BookingVerifyRequest,
+    QrCheckRequest,
+    QrCheckResponse,
 )
 from app.services.booking_service import (
     cancel_booking,
+    check_booking_qr,
     create_booking,
     get_booking,
     list_admin_bookings,
@@ -64,6 +67,16 @@ async def book_slot(payload: BookingCreate, user: User = Depends(require_user)):
 async def get_my_bookings(user: User = Depends(require_user)):
     """[User] Danh sách vé đang hiệu lực và lịch sử đặt chỗ của khách đang đăng nhập."""
     return await list_user_bookings(user.id)
+
+
+@router.post("/check-qr", response_model=QrCheckResponse)
+async def check_qr(
+    payload: QrCheckRequest,
+    _actor: User = Depends(require_staff),
+    db: AsyncSession = Depends(get_db),
+):
+    """[Guard/Admin] Kiểm tra QR ngay khi quét; không cấp thẻ, không đổi trạng thái."""
+    return await check_booking_qr(db, payload.qr_code_token)
 
 
 @router.post("/verify")

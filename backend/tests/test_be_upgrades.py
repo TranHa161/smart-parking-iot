@@ -644,3 +644,70 @@ async def test_a3_ws_broadcast_isolates_rfid_scanned_to_staff_only():
     mgr.disconnect(staff_ws)
     assert mgr.is_issue_mode_active is False
 
+
+async def test_mqtt_log_records_both_directions_for_admin_only(client, db, monkeypatch):
+    tokens = await _seed_users(db)
+    service = MQTTService()
+    service.loop = Mock()
+    monkeypatch.setattr("app.services.mqtt_service.asyncio.run_coroutine_threadsafe",
+                        lambda coro, loop: (coro.close(), Mock())[1])
+    service.client = Mock()
+    service.client.publish.return_value = Mock(rc=0)
+    service.is_connected = True
+
+    service._on_message(None, None, Mock(topic="parking/gate/up", payload=b"RFID:A473C441"))
+    service._send_gateway_down_now("OPEN_GATE")
+    service.client.publish.return_value = Mock(rc=4)
+    service._send_gateway_down_now("DENY")  # gửi lỗi thì không ghi là đã gửi
+    log = service.recent_messages()
+    assert [(m["direction"], m["topic"], m["payload"]) for m in log] == [
+        ("DOWN", "parking/gate/down", "OPEN_GATE"),
+        ("UP", "parking/gate/up", "RFID:A473C441"),
+    ]
+    for _ in range(300):
+        service.record_message("UP", "parking/gate/up", "x" * 500)
+    assert len(service.message_log) == 200
+    assert len(service.recent_messages()[0]["payload"]) == 200
+
+    mqtt_service.record_message("UP", "parking/gate/up", "BOOT")
+    ok = await client.get("/api/gate/mqtt-log", headers=tokens["admin"])
+    assert ok.status_code == 200 and ok.json()[0]["payload"] == "BOOT"
+    assert (await client.get("/api/gate/mqtt-log", headers=tokens["guard"])).status_code == 403
+    assert (await client.get("/api/gate/mqtt-log")).status_code == 401
+
+
+async def test_slots_expose_booking_hold_time_without_customer_data(client, db):
+    tokens = await _seed_users(db)
+    booked = (await client.post("/api/bookings", json={"slot_id": 2}, headers=tokens["user"])).json()
+    slots = {s["id"]: s for s in (await client.get("/api/slots")).json()}
+    assert slots[2]["status"] == "RESERVED"
+    assert slots[2]["reserved_until"] == booked["expires_at"]
+    assert slots[1]["reserved_until"] is None
+    assert "0901111111" not in json.dumps(slots)
+
+    await client.post(f"/api/bookings/{booked['id']}/cancel", headers=tokens["user"])
+    slots = {s["id"]: s for s in (await client.get("/api/slots")).json()}
+    assert slots[2]["status"] == "AVAILABLE" and slots[2]["reserved_until"] is None
+
+
+async def test_check_qr_reports_slot_without_changing_the_booking(client, db):
+    tokens = await _seed_users(db)
+    booked = (await client.post("/api/bookings", json={"slot_id": 2}, headers=tokens["user"])).json()
+    body = {"qr_code_token": booked["qr_code_token"]}
+
+    async def check(payload=body, who="guard"):
+        return await client.post("/api/bookings/check-qr", json=payload, headers=tokens[who])
+
+    assert (await check(who="user")).status_code == 403
+    ok = await check()
+    assert ok.status_code == 200
+    assert ok.json() == {"booking_id": booked["id"], "slot_id": 2, "slot_code": booked["slot_code"],
+                         "expires_at": booked["expires_at"]}
+    assert (await check({"qr_code_token": "khong-ton-tai"})).status_code == 404
+    async with db() as s:
+        row = await s.get(Booking, booked["id"])
+        assert row.status == BookingStatus.PENDING
+        # Hết giờ nhưng bộ lập lịch chưa kịp quét
+        row.expires_at = utc_now() - timedelta(seconds=1)
+        await s.commit()
+    assert (await check()).status_code == 410

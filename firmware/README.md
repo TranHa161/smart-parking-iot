@@ -23,17 +23,17 @@ cmake --build --preset Release
 ```
 
 File `Smart_Parking_STM32.elf` và `Smart_Parking_STM32.bin` nằm trong `build/Debug` hoặc `build/Release`.
-Mặc định `APP_SLOTS_WITH_DISTANCE=0` để tương thích với backend cũ. Chỉ nạp bản gửi khoảng cách sau khi backend A7 đã được triển khai. Giá trị `999` biểu thị chưa có số đo hợp lệ.
+Mặc định `APP_SLOTS_WITH_DISTANCE=1`: mạch gửi kèm khoảng cách đo được, cần backend đã có A7. Với backend cũ hơn, build bằng `-DAPP_SLOTS_LEGACY=ON`. Giá trị `999` biểu thị chưa có số đo hợp lệ.
 
 ### Kiểm thử không cần mạch
 
-Tạo thêm bản Debug có khoảng cách ở thư mục riêng rồi chạy cả hai bản bằng Python trong môi trường ảo.
+Tạo thêm bản Debug không có khoảng cách ở thư mục riêng rồi chạy cả hai bản bằng Python trong môi trường ảo.
 
 ```sh
-cmake --preset Debug -B build/DebugDistance -DAPP_SLOTS_WITH_DISTANCE=ON
-cmake --build build/DebugDistance
+cmake --preset Debug -B build/DebugLegacy -DAPP_SLOTS_LEGACY=ON
+cmake --build build/DebugLegacy
 python -m pip install pyelftools unicorn
-python tests/protocol.py build/Debug/Smart_Parking_STM32.elf build/DebugDistance/Smart_Parking_STM32.elf
+python tests/protocol.py build/Debug/Smart_Parking_STM32.elf build/DebugLegacy/Smart_Parking_STM32.elf
 ```
 
 Bài kiểm thử chạy mã ARM trong tệp ELF, mô phỏng ngoại vi và phản hồi thẻ. Nó kiểm tra hàng đợi UART, UID 4/7/10 byte, thời gian chờ, các phản hồi RFID và hai định dạng `SLOTS`.

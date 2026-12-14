@@ -10,8 +10,7 @@ import {
 
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { ConfirmationService } from 'primeng/api';
+import { ConfirmService } from '../../../shared/confirm.service';
 
 import {
   finalize,
@@ -30,6 +29,7 @@ import {
   toObservable
 } from '@angular/core/rxjs-interop';
 
+import { AuthService } from '../../../services/auth.service';
 import { GateService } from '../../../services/gate.service';
 import { SlotService } from '../../../services/slot.service';
 import { WebsocketService } from '../../../services/websocket.service';
@@ -51,110 +51,78 @@ import {
   toVnDateKey
 } from '../../../shared/date.util';
 
-
 @Component({
   selector: 'app-admin-parking-sessions',
   standalone: true,
-  imports: [FormsModule, RouterLink, ConfirmDialogModule],
-  providers: [ConfirmationService],
+  imports: [FormsModule, RouterLink],
 
   template: `
     <div class="sessions-page">
 
-      <h1>Quản lý lượt gửi xe</h1>
-
-      <div class="realtime-information">
-
-        <div class="realtime-status">
-
-          <span
-            class="realtime-dot"
-            [class.online]="
-              websocketService.status() === 'CONNECTED'
-            "
-            [class.offline]="
-              websocketService.status() === 'DISCONNECTED' ||
-              websocketService.status() === 'UNAUTHORIZED'
-            "
-          ></span>
-
-          <strong>{{ realtimeLabel }}</strong>
-
-        </div>
-
-        @if (lastUpdated()) {
-
-          <span>
-            Đồng bộ HTTP:
-            {{ formatDate(lastUpdated()) }}
-          </span>
-
-        }
-
-        @if (lastRealtimeUpdate()) {
-
-          <span>
-            Sự kiện gần nhất:
-            {{ formatDate(lastRealtimeUpdate()) }}
-          </span>
-
-        }
-
+      <div class="page-header">
+        <h1>Lượt gửi xe</h1>
+        <button class="secondary-button" type="button" [disabled]="loading() || busy()" (click)="loadData()">
+          <i class="pi pi-refresh" [class.pi-spin]="loading()"></i> Làm mới
+        </button>
       </div>
 
-      @if (websocketService.status() !== 'CONNECTED') {
+      
 
-        <p class="warning">
-
-          <i class="pi pi-info-circle"></i>
-
-          Realtime chưa kết nối.
-          Hãy làm mới dữ liệu trước khi thực hiện thao tác.
-
-        </p>
-
+      @if (websocketService.status() !== 'CONNECTED' && websocketService.status() !== 'CONNECTING') {
+        <p class="warning">Mất kết nối trực tiếp. Bấm Làm mới trước khi thao tác.</p>
       }
 
-      @if (!sessionsReady() && !loading() && !busy()) {
-
-        <p class="warning">
-
-          Dữ liệu phiên gửi xe chưa được đồng bộ.
-          Các thao tác đang tạm thời bị khóa.
-
-        </p>
-
-      }
+      
 
       <!-- STATISTICS -->
       <div class="stats-grid">
-
-        <div class="stat-card">
+        <button
+          type="button"
+          class="stat-card"
+          [class.active]="selectedStatus === 'AUTHORIZED'"
+          [attr.aria-pressed]="selectedStatus === 'AUTHORIZED'"
+          (click)="toggleStatus('AUTHORIZED')"
+        >
           <span>Chờ xe vào</span>
           <strong>{{ authorizedCount() }}</strong>
-        </div>
+        </button>
 
-        <div class="stat-card">
+        <button
+          type="button"
+          class="stat-card"
+          [class.active]="selectedStatus === 'PARKING'"
+          [attr.aria-pressed]="selectedStatus === 'PARKING'"
+          (click)="toggleStatus('PARKING')"
+        >
           <span>Đang gửi xe</span>
           <strong>{{ parkingCount() }}</strong>
-        </div>
+        </button>
 
-        <div class="stat-card">
-          <span>Chờ thanh toán</span>
+        <button
+          type="button"
+          class="stat-card"
+          [class.active]="selectedStatus === 'PAYMENT_PENDING'"
+          [attr.aria-pressed]="selectedStatus === 'PAYMENT_PENDING'"
+          (click)="toggleStatus('PAYMENT_PENDING')"
+        >
+          <span>Chờ thu phí</span>
           <strong>{{ pendingCount() }}</strong>
-        </div>
+        </button>
 
-        <div class="stat-card">
+        <button
+          type="button"
+          class="stat-card"
+          [class.active]="selectedStatus === 'PAID'"
+          [attr.aria-pressed]="selectedStatus === 'PAID'"
+          (click)="toggleStatus('PAID')"
+        >
           <span>Chờ xe ra</span>
           <strong>{{ paidCount() }}</strong>
-        </div>
+        </button>
 
       </div>
 
-      <p class="helper-text">
-        Dữ liệu thống kê dựa trên tối đa
-        200 phiên gần nhất.
-      </p>
+      
 
       <!-- TOOLBAR -->
       <div class="toolbar">
@@ -162,7 +130,7 @@ import {
         <input
           class="search-input"
           type="text"
-          placeholder="Tìm mã phiên, RFID, slot..."
+          placeholder="Tìm mã phiên, RFID, chỗ..."
           [(ngModel)]="searchText"
           (ngModelChange)="resetPage()"
         />
@@ -186,7 +154,7 @@ import {
         </select>
 
         <button
-          class="primary-button"
+          class="secondary-button"
           type="button"
           (click)="showDateFilter = !showDateFilter"
         >
@@ -194,15 +162,7 @@ import {
           Lọc ngày
         </button>
 
-        <button
-          class="primary-button"
-          type="button"
-          [disabled]="loading() || busy()"
-          (click)="loadData()"
-        >
-          <i class="pi pi-refresh"></i>
-          Làm mới
-        </button>
+        
 
       </div>
 
@@ -249,41 +209,15 @@ import {
         </p>
       }
 
-      @if (simulationEnabled) {
-        <p class="warning">
-          Chế độ kiểm thử RFID đang bật.
-          API có thể điều khiển barrier thật.
-          Chỉ sử dụng trong môi trường thử nghiệm an toàn.
-        </p>
+      @if (simulationEnabled && !isAdmin) {
+        <p class="warning">Đang bật giả lập RFID. Lệnh có thể mở barrier thật.</p>
       }
 
       <!-- MESSAGES -->
-      @if (loading()) {
-        <p class="helper-text">
-          Đang tải dữ liệu...
-        </p>
-      }
-
+      
 
       @if (loadError()) {
-
-        <div class="message error">
-
-          <strong>Đồng bộ dữ liệu thất bại</strong>
-
-          <p>{{ loadError() }}</p>
-
-          <span>
-
-            Dữ liệu đang hiển thị có thể thuộc
-            lần đồng bộ trước.
-
-            Vui lòng làm mới trước khi tiếp tục.
-
-          </span>
-
-        </div>
-
+        <p class="message error" role="alert">{{ loadError() }} Dữ liệu bên dưới có thể đã cũ.</p>
       }
 
       @if (message()) {
@@ -296,25 +230,24 @@ import {
         </p>
       }
 
-      <h2>Danh sách lượt gửi xe</h2>
+      
 
       <!-- TABLE -->
       <div class="table-wrapper">
 
-        <table>
+        <table class="stack-table stack-wide">
 
           <thead>
             <tr>
-              <th>Mã phiên</th>
-              <th>RFID</th>
-              <th>Đặt chỗ</th>
-              <th>Slot</th>
+              <th>Lượt / Thẻ</th>
+              <th>Khách</th>
+              <th>Vị trí</th>
               <th>Giờ vào</th>
               <th>Giờ ra</th>
-              <th>Thời gian gửi</th>
-              <th>Phí gửi xe</th>
+              <th>Đã gửi</th>
+              <th>Phí</th>
               <th>Trạng thái</th>
-              <th>Thao tác</th>
+              @if (!isAdmin) { <th>Thao tác</th> }
             </tr>
           </thead>
 
@@ -327,42 +260,38 @@ import {
 
               <tr>
 
-                <td>#{{ session.id }}</td>
+                <td data-label="Lượt / Thẻ"><strong>#{{ session.id }}</strong><small>{{ session.card_uid }}</small></td>
 
-                <td>{{ session.card_uid }}</td>
-
-                <td>
+                <td data-label="Khách">
                   {{
-                    session.booking_id
-                      ? '#' + session.booking_id
-                      : 'Vãng lai'
+                    session.booking_id ? 'Đặt trước #' + session.booking_id : 'Vãng lai'
                   }}
                 </td>
 
-                <td>
+                <td data-label="Vị trí">
                   {{ getSlotCode(session.slot_id) }}
                 </td>
 
-                <td>
+                <td data-label="Giờ vào">
                   {{ formatDate(session.time_in) }}
                 </td>
 
-                <td>{{ session.time_in && session.time_out ? formatDate(session.time_out) : '—' }}</td>
+                <td data-label="Giờ ra">{{ session.time_in && session.time_out ? formatDate(session.time_out) : '—' }}</td>
 
-                <td>
+                <td data-label="Đã gửi">
                   {{ getDuration(session) }}
                 </td>
 
-                <td>
+                <td data-label="Phí">
                   {{
                     session.status === 'PAYMENT_PENDING' ||
                     session.payment_status === 'PAID'
                       ? formatCurrency(session.total_fee)
-                      : 'Chưa tính phí'
+                      : '—'
                   }}
                 </td>
 
-                <td>
+                <td data-label="Trạng thái">
 
                   <span
                     class="status"
@@ -374,7 +303,8 @@ import {
 
                 </td>
 
-                <td>
+                @if (!isAdmin) {
+                <td data-label="Thao tác">
 
                   <div class="actions">
 
@@ -413,8 +343,9 @@ import {
                       <a
                         class="payment-link"
                         routerLink="/admin/payments"
-                      >
-                        Thanh toán
+                      [queryParams]="{ session: session.id }"
+                    >
+                      Thu phí
                       </a>
 
                     } @else if (
@@ -437,6 +368,7 @@ import {
                   </div>
 
                 </td>
+                }
 
               </tr>
 
@@ -444,7 +376,7 @@ import {
 
               <tr>
 
-                <td colspan="10" class="empty-message">
+                <td [attr.colspan]="isAdmin ? 8 : 9" class="empty-message">
 
                   {{
                     loading()
@@ -470,7 +402,7 @@ import {
       <div class="pagination">
 
         <span>
-          {{ filteredSessions.length }} lượt gửi xe
+          {{ filteredSessions.length }} lượt (trong 200 lượt gần nhất)
         </span>
 
         <div class="page-controls">
@@ -507,8 +439,6 @@ import {
 
       </div>
 
-      <p-confirmdialog />
-
     </div>
   `,
 
@@ -519,7 +449,6 @@ import {
     }
 
     .sessions-page {
-      padding: 28px 24px 40px;
       color: #263445;
     }
 
@@ -554,7 +483,7 @@ import {
 
     .stat-card span {
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .stat-card strong {
@@ -570,13 +499,13 @@ import {
 
     .search-input,
     .filter-select {
-      min-height: 43px;
+      min-height: 44px;
       padding: 0 12px;
       border: 1px solid #d8dde2;
       border-radius: 6px;
       background: white;
       color: #354555;
-      font-size: 12px;
+      font-size: 14px;
       box-sizing: border-box;
     }
 
@@ -589,21 +518,21 @@ import {
     .action-button {
       border: none;
       border-radius: 6px;
-      background: #354555;
+      background: var(--brand);
       color: white;
       cursor: pointer;
       white-space: nowrap;
     }
 
     .primary-button {
-      height: 43px;
+      height: 44px;
       padding: 0 15px;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .action-button {
       padding: 8px 12px;
-      font-size: 11px;
+      font-size: 13px;
     }
 
     .exit-button {
@@ -624,7 +553,7 @@ import {
     .date-filter label {
       display: grid;
       gap: 6px;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .date-filter input {
@@ -650,10 +579,10 @@ import {
 
     table {
       width: 100%;
-      min-width: 1000px;
+      min-width: 860px;
       border-collapse: collapse;
       background: white;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     th, td {
@@ -721,7 +650,7 @@ import {
     .empty-message {
       padding: 30px;
       text-align: center;
-      color: #89929b;
+      color: #64748b;
     }
 
     .pagination {
@@ -730,7 +659,7 @@ import {
       align-items: center;
       margin-top: 16px;
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .page-controls {
@@ -750,7 +679,7 @@ import {
     }
 
     .page-controls button.current {
-      background: #354555;
+      background: var(--brand);
       color: white;
     }
 
@@ -764,7 +693,7 @@ import {
       border-radius: 6px;
       background: #dcfce7;
       color: #15803d;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .message.error {
@@ -777,12 +706,12 @@ import {
       border-radius: 6px;
       background: #fffbeb;
       color: #92400e;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .helper-text {
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     @media (max-width: 900px) {
@@ -792,9 +721,6 @@ import {
     }
 
     @media (max-width: 760px) {
-      .sessions-page {
-        padding: 20px 14px;
-      }
 
       .toolbar {
         flex-direction: column;
@@ -807,62 +733,37 @@ import {
       }
     }
 
-    .realtime-information {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px 20px;
-      padding: 12px 15px;
-      margin-bottom: 18px;
-      border: 1px solid #e2e8f0;
-      border-radius: 7px;
-      background: #f8fafc;
-      color: #64748b;
-      font-size: 12px;
-    }
-
-    .realtime-status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .realtime-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      flex-shrink: 0;
-      background: #94a3b8;
-    }
-
-    .realtime-dot.online {
-      background: #25945c;
-    }
-
-    .realtime-dot.offline {
-      background: #dc2626;
-    }
-
     .message.error p {
       margin: 8px 0;
     }
 
     .message.error span {
-      font-size: 12px;
+      font-size: 14px;
       line-height: 1.6;
     }
 
     @media (max-width: 600px) {
-      .realtime-information {
-        align-items: flex-start;
-        flex-direction: column;
-        gap: 8px;
-      }
     }
+
+    .page-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 24px; }
+    .secondary-button { min-height: 44px; font-weight: 600; white-space: nowrap; }
+    .stat-card { font: inherit; text-align: left; color: inherit; cursor: pointer; }
+    .stat-card:hover { border-color: #94a3b8; }
+    .stat-card.active { border-color: var(--brand); background: var(--brand-soft); }
+    td small { display: block; margin-top: 3px; color: #64748b; }
+    .action-button, .payment-link {
+      display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px;
+      border-radius: 10px; background: var(--brand); color: #fff; font-weight: 600;
+    }
+    .page-controls button { width: 36px; height: 36px; }
   `]
 })
 
 export class ParkingSessionsComponent implements OnInit {
+
+  // Quản trị chỉ theo dõi; bảo vệ thao tác
+  readonly isAdmin = inject(AuthService).isAdmin();
 
   // ==========================
   // DEPENDENCY INJECTION
@@ -876,7 +777,7 @@ export class ParkingSessionsComponent implements OnInit {
 
   readonly websocketService = inject(WebsocketService);
 
-  private readonly confirmationService = inject(ConfirmationService);
+  private readonly confirmationService = inject(ConfirmService);
 
   private readonly connectionStatus$ =
     toObservable(this.websocketService.status);
@@ -908,12 +809,6 @@ export class ParkingSessionsComponent implements OnInit {
   readonly loadError = signal('');
 
   readonly isError = signal(false);
-
-  readonly lastUpdated =
-    signal<string | null>(null);
-
-  readonly lastRealtimeUpdate =
-    signal<string | null>(null);
 
   readonly now = signal(Date.now());
 
@@ -1026,33 +921,6 @@ export class ParkingSessionsComponent implements OnInit {
   }
 
   // ==========================
-  // REALTIME STATUS
-  // ==========================
-
-  get realtimeLabel(): string {
-
-    switch (this.websocketService.status()) {
-
-      case 'CONNECTED':
-        return 'Realtime đang hoạt động';
-
-      case 'CONNECTING':
-        return 'Đang kết nối Realtime';
-
-      case 'RECONNECTING':
-        return 'Đang kết nối lại';
-
-      case 'UNAUTHORIZED':
-        return 'Phiên kết nối không hợp lệ';
-
-      default:
-        return 'Realtime mất kết nối';
-
-    }
-
-  }
-
-  // ==========================
   // REFRESH PIPELINE
   // ==========================
 
@@ -1160,10 +1028,6 @@ export class ParkingSessionsComponent implements OnInit {
       )
       .subscribe(() => {
 
-        this.lastRealtimeUpdate.set(
-          new Date().toISOString()
-        );
-
         this.requestRefresh();
 
       });
@@ -1262,7 +1126,7 @@ export class ParkingSessionsComponent implements OnInit {
 
               this.getErrorMessage(
                 err,
-                'Không tải được danh sách slot.'
+                'Không tải được danh sách chỗ.'
               )
 
             );
@@ -1313,10 +1177,6 @@ export class ParkingSessionsComponent implements OnInit {
         );
 
         if (!this.loadError()) {
-
-          this.lastUpdated.set(
-            new Date().toISOString()
-          );
 
           this.sessionsReady.set(
             !this.refreshPending
@@ -1520,6 +1380,13 @@ export class ParkingSessionsComponent implements OnInit {
 
   }
 
+  toggleStatus(status: SessionStatus): void {
+
+    this.selectedStatus = this.selectedStatus === status ? '' : status;
+    this.resetPage();
+
+  }
+
   resetPage(): void {
 
     this.currentPage = 1;
@@ -1608,7 +1475,6 @@ export class ParkingSessionsComponent implements OnInit {
       message:
         `Giả lập RFID ${gate} cho thẻ ${currentSession.card_uid}? ` +
         'API có thể điều khiển barrier thật. Chỉ tiếp tục trong môi trường thử nghiệm an toàn.',
-      icon: 'pi pi-exclamation-triangle',
       acceptLabel: 'Tiếp tục',
       rejectLabel: 'Hủy',
       accept: () => {
@@ -1731,7 +1597,6 @@ export class ParkingSessionsComponent implements OnInit {
       header: 'Xác nhận xe đã ra khỏi bãi',
       message:
         `Xác nhận xe thuộc phiên #${currentSession.id} đã thực sự qua cổng ra và hoàn trả thẻ RFID?`,
-      icon: 'pi pi-check-circle',
       acceptLabel: 'Xác nhận xe ra',
       rejectLabel: 'Hủy',
       accept: () => {
@@ -1837,7 +1702,7 @@ export class ParkingSessionsComponent implements OnInit {
 
       slot => slot.id === slotId
 
-    )?.code ?? 'Slot #' + slotId;
+    )?.code ?? 'Chỗ #' + slotId;
 
   }
 
@@ -1849,8 +1714,7 @@ export class ParkingSessionsComponent implements OnInit {
 
       PARKING: 'Đang gửi xe',
 
-      PAYMENT_PENDING: 'Chờ thanh toán',
-
+      PAYMENT_PENDING: 'Chờ thu phí',
       PAID: 'Đã thanh toán',
 
       EXITED: 'Đã ra bãi',
@@ -1932,7 +1796,7 @@ export class ParkingSessionsComponent implements OnInit {
   }
 
   formatDate(value?: string | null): string {
-    return formatVnDate(value, true);
+    return formatVnDate(value);
   }
 
   formatCurrency(value: number): string {
@@ -1978,7 +1842,7 @@ export class ParkingSessionsComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      return 'Không thể kết nối Backend.';
+      return 'Không kết nối được máy chủ.';
 
     }
 
@@ -1996,7 +1860,7 @@ export class ParkingSessionsComponent implements OnInit {
 
     if (httpErr?.name === 'TimeoutError') {
 
-      return 'Backend phản hồi quá thời gian chờ.';
+      return 'Máy chủ phản hồi quá lâu.';
 
     }
 

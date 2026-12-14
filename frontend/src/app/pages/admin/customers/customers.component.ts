@@ -1,8 +1,7 @@
 
 import { Component, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { ConfirmationService } from 'primeng/api';
+import { ConfirmService } from '../../../shared/confirm.service';
 
 import {
   AuthService,
@@ -15,13 +14,12 @@ import { UserRole } from '../../../models/parking.models';
 @Component({
   selector: 'app-admin-customers',
   standalone: true,
-  imports: [FormsModule, ConfirmDialogModule],
-  providers: [ConfirmationService],
+  imports: [FormsModule],
 
   template: `
     <div class="customers-page">
 
-      <h1>Quản lý tài khoản</h1>
+      <h1>Tài khoản</h1>
 
       <div class="stats-grid">
         <div class="stat-card">
@@ -54,14 +52,14 @@ import { UserRole } from '../../../models/parking.models';
           [(ngModel)]="selectedRole"
         >
           <option value="">Tất cả vai trò</option>
-          <option value="admin">Admin</option>
+          <option value="admin">Quản trị</option>
           <option value="guard">Bảo vệ</option>
           <option value="user">Khách hàng</option>
         </select>
 
         <button
           type="button"
-          class="add-button"
+          class="cancel-button"
           [disabled]="loading() || saving()"
           (click)="loadUsers()"
         >
@@ -89,12 +87,12 @@ import { UserRole } from '../../../models/parking.models';
 
       @if (loading()) {
 
-        <p>Đang tải danh sách tài khoản...</p>
+        <p>Đang tải...</p>
 
       } @else {
 
         <div class="table-wrapper">
-          <table>
+          <table class="stack-table">
             <thead>
               <tr>
                 <th>Họ tên</th>
@@ -110,12 +108,12 @@ import { UserRole } from '../../../models/parking.models';
 
               @for (user of filteredUsers; track user.id) {
                 <tr>
-                  <td>{{ user.name }}</td>
-                  <td>{{ user.phone }}</td>
-                  <td>{{ user.email }}</td>
-                  <td>{{ getRoleLabel(user.role) }}</td>
+                  <td data-label="Họ tên">{{ user.name }}</td>
+                  <td data-label="SĐT">{{ user.phone }}</td>
+                  <td data-label="Email">{{ user.email }}</td>
+                  <td data-label="Vai trò">{{ getRoleLabel(user.role) }}</td>
 
-                  <td>
+                  <td data-label="Trạng thái">
                     <span
                       class="status"
                       [class.active]="user.is_active"
@@ -125,7 +123,7 @@ import { UserRole } from '../../../models/parking.models';
                     </span>
                   </td>
 
-                  <td>
+                  <td data-label="Thao tác">
                     @if (user.role !== 'admin') {
 
                       <div class="actions">
@@ -143,19 +141,10 @@ import { UserRole } from '../../../models/parking.models';
                           [disabled]="saving()"
                           (click)="openResetForm(user)"
                         >
-                          Đặt lại MK
+                          Đặt lại mật khẩu
                         </button>
 
-                        @if (user.is_active) {
-                          <button
-                            type="button"
-                            class="danger-action"
-                            [disabled]="saving()"
-                            (click)="revokeUser(user)"
-                          >
-                            Thu hồi
-                          </button>
-                        }
+                        
 
                       </div>
 
@@ -336,8 +325,6 @@ import { UserRole } from '../../../models/parking.models';
         </div>
       }
 
-      <p-confirmdialog />
-
     </div>
   `,
 
@@ -348,7 +335,6 @@ import { UserRole } from '../../../models/parking.models';
     }
 
     .customers-page {
-      padding: 28px 24px 40px;
       color: #263445;
     }
 
@@ -368,12 +354,12 @@ import { UserRole } from '../../../models/parking.models';
     .search-input {
       flex: 1;
       min-width: 0;
-      height: 43px;
+      height: 44px;
       padding: 0 12px;
       border: 1px solid #d8dde2;
       border-radius: 6px;
       outline: none;
-      font-size: 12px;
+      font-size: 14px;
       background: #fff;
     }
 
@@ -382,13 +368,13 @@ import { UserRole } from '../../../models/parking.models';
     }
 
     .add-button {
-      height: 43px;
+      height: 44px;
       padding: 0 17px;
       border: none;
       border-radius: 6px;
-      background: #354555;
+      background: var(--brand);
       color: #fff;
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 600;
       white-space: nowrap;
       cursor: pointer;
@@ -409,7 +395,7 @@ import { UserRole } from '../../../models/parking.models';
       min-width: 650px;
       border-collapse: collapse;
       background: #fff;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     th {
@@ -427,7 +413,7 @@ import { UserRole } from '../../../models/parking.models';
     }
 
     .status {
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .status.active {
@@ -447,7 +433,7 @@ import { UserRole } from '../../../models/parking.models';
     .empty-message {
       padding: 30px;
       text-align: center;
-      color: #89929b;
+      color: #64748b;
     }
 
     .modal-overlay {
@@ -496,17 +482,17 @@ import { UserRole } from '../../../models/parking.models';
     }
 
     .form-field label {
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 600;
     }
 
     .form-field input {
-      height: 42px;
+      height: 44px;
       padding: 0 11px;
       border: 1px solid #d8dde2;
       border-radius: 6px;
       outline: none;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .form-field input:focus {
@@ -515,7 +501,7 @@ import { UserRole } from '../../../models/parking.models';
 
     .form-message {
       color: #b42318;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .modal-actions {
@@ -530,7 +516,7 @@ import { UserRole } from '../../../models/parking.models';
       min-height: 40px;
       padding: 0 15px;
       border-radius: 6px;
-      font-size: 12px;
+      font-size: 14px;
       cursor: pointer;
     }
 
@@ -542,14 +528,11 @@ import { UserRole } from '../../../models/parking.models';
 
     .save-button {
       border: none;
-      background: #354555;
+      background: var(--brand);
       color: #fff;
     }
 
     @media (max-width: 600px) {
-      .customers-page {
-        padding: 20px 14px;
-      }
 
       h1 {
         font-size: 20px;
@@ -583,7 +566,7 @@ import { UserRole } from '../../../models/parking.models';
 
     .stat-card span {
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .stat-card strong {
@@ -591,13 +574,13 @@ import { UserRole } from '../../../models/parking.models';
     }
 
     .role-select {
-      height: 43px;
+      height: 44px;
       padding: 0 12px;
       border: 1px solid #d8dde2;
       border-radius: 6px;
       background: #fff;
       color: #354555;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .actions {
@@ -611,7 +594,7 @@ import { UserRole } from '../../../models/parking.models';
       background: transparent;
       color: #354555;
       cursor: pointer;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .actions .danger-action {
@@ -620,7 +603,7 @@ import { UserRole } from '../../../models/parking.models';
 
     .success-message {
       color: #15803d;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     button:disabled {
@@ -629,10 +612,14 @@ import { UserRole } from '../../../models/parking.models';
     }
 
     @media (max-width: 600px) {
-      .stats-grid {
-        grid-template-columns: 1fr;
-      }
+      .stats-grid { gap: 8px; }
+      .stat-card { padding: 12px; }
+      .search-input { flex: none; }
     }
+
+    h1 { margin: 0 0 18px; font-size: 24px; }
+    .toolbar .cancel-button, .toolbar .add-button, .toolbar select { min-height: 44px; }
+    .actions button { min-height: 36px; padding: 0 12px; border: 1px solid #d8dde2; border-radius: 6px; background: #fff; }
   `]
 })
 
@@ -664,7 +651,7 @@ export class CustomersComponent implements OnInit {
 
   constructor(
     private authService: AuthService,
-    private confirmationService: ConfirmationService
+    private confirmationService: ConfirmService
   ) {}
 
   ngOnInit(): void {
@@ -740,7 +727,7 @@ export class CustomersComponent implements OnInit {
   getRoleLabel(role: UserRole): string {
     switch (role) {
       case 'admin':
-        return 'Admin';
+        return 'Quản trị';
 
       case 'guard':
         return 'Bảo vệ';
@@ -848,8 +835,8 @@ export class CustomersComponent implements OnInit {
     this.confirmationService.confirm({
       header: `Xác nhận ${action} tài khoản`,
       message: `Bạn có muốn ${action} tài khoản ${user.email}?`,
-      icon: 'pi pi-exclamation-triangle',
       acceptLabel: newStatus ? 'Mở khóa' : 'Khóa tài khoản',
+      danger: !newStatus,
       rejectLabel: 'Hủy',
       accept: () => {
         this.executeToggleUserStatus(user, newStatus);
@@ -965,53 +952,6 @@ export class CustomersComponent implements OnInit {
   // REVOKE ACCOUNT
   // ==========================
 
-  revokeUser(user: User): void {
-
-    if (this.saving() || user.role === 'admin') return;
-
-    this.confirmationService.confirm({
-      header: 'Xác nhận thu hồi quyền truy cập',
-      message: `Thu hồi quyền truy cập của ${user.email}? Tài khoản sẽ không thể đăng nhập lại.`,
-      icon: 'pi pi-exclamation-triangle',
-      acceptLabel: 'Thu hồi',
-      rejectLabel: 'Hủy',
-      accept: () => {
-        this.executeRevokeUser(user);
-      }
-    });
-  }
-
-  private executeRevokeUser(user: User): void {
-    this.saving.set(true);
-    this.errorMessage.set('');
-    this.successMessage.set('');
-
-    this.authService.deleteUser(user.id).subscribe({
-
-      next: () => {
-        this.saving.set(false);
-
-        this.successMessage.set(
-          'Đã thu hồi quyền truy cập tài khoản.'
-        );
-
-        this.loadUsers();
-      },
-
-      error: err => {
-        this.saving.set(false);
-
-        this.errorMessage.set(
-          this.getErrorMessage(
-            err,
-            'Không thể thu hồi tài khoản.'
-          )
-        );
-      }
-
-    });
-  }
-
   // ==========================
   // HELPERS
   // ==========================
@@ -1041,7 +981,7 @@ export class CustomersComponent implements OnInit {
     };
 
     if (httpErr?.status === 0) {
-      return 'Không thể kết nối đến Backend.';
+      return 'Không kết nối được máy chủ.';
     }
 
     if (httpErr?.status === 401) {

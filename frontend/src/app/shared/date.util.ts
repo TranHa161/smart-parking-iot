@@ -59,6 +59,16 @@ export function formatVnDate(
   }).format(date);
 }
 
+/** Chỉ giờ:phút theo giờ Việt Nam; chuỗi rỗng nếu không có giá trị. */
+export function formatVnClock(value: string | Date | null | undefined): string {
+  const date = parseApiDate(value);
+  return date
+    ? new Intl.DateTimeFormat('vi-VN', {
+        timeZone: VN_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false
+      }).format(date)
+    : '';
+}
+
 /**
  * Format a Date or API timestamp as YYYY-MM-DD in Vietnam timezone (for date filters).
  */

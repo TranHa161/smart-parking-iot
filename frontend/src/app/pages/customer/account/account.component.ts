@@ -13,10 +13,10 @@ import { WebsocketService } from '../../../services/websocket.service';
   imports: [FormsModule],
   template: `
     <div class="account-page">
-      <h1>Tài khoản của tôi</h1>
+      <h1>Hồ sơ của tôi</h1>
 
       @if (loadingProfile()) {
-        <p class="loading-text">Đang tải thông tin tài khoản...</p>
+        <p class="loading-text">Đang tải...</p>
       } @else if (user(); as currentUser) {
         <section class="profile-card">
           <div class="avatar" aria-hidden="true">{{ avatarLetter }}</div>
@@ -33,18 +33,10 @@ import { WebsocketService } from '../../../services/websocket.service';
           <h2>Thông tin cá nhân</h2>
 
           <form (ngSubmit)="saveProfile()" class="account-form">
-            <div class="field">
-              <label for="profile-email">Email</label>
-              <input
-                id="profile-email"
-                type="email"
-                [value]="currentUser.email"
-                disabled
-              />
-            </div>
+            
 
             <div class="field">
-              <label for="profile-name">Họ và tên *</label>
+              <label for="profile-name">Họ và tên</label>
               <input
                 id="profile-name"
                 name="name"
@@ -57,7 +49,7 @@ import { WebsocketService } from '../../../services/websocket.service';
             </div>
 
             <div class="field">
-              <label for="profile-phone">Số điện thoại *</label>
+              <label for="profile-phone">Số điện thoại</label>
               <input
                 id="profile-phone"
                 name="phone"
@@ -96,7 +88,7 @@ import { WebsocketService } from '../../../services/websocket.service';
 
           <form (ngSubmit)="submitChangePassword()" class="account-form">
             <div class="field">
-              <label for="old-password">Mật khẩu hiện tại *</label>
+              <label for="old-password">Mật khẩu hiện tại</label>
               <input
                 id="old-password"
                 name="oldPassword"
@@ -109,7 +101,7 @@ import { WebsocketService } from '../../../services/websocket.service';
             </div>
 
             <div class="field">
-              <label for="new-password">Mật khẩu mới *</label>
+              <label for="new-password">Mật khẩu mới</label>
               <input
                 id="new-password"
                 name="newPassword"
@@ -125,7 +117,7 @@ import { WebsocketService } from '../../../services/websocket.service';
             </div>
 
             <div class="field">
-              <label for="confirm-password">Xác nhận mật khẩu mới *</label>
+              <label for="confirm-password">Xác nhận mật khẩu mới</label>
               <input
                 id="confirm-password"
                 name="confirmPassword"
@@ -204,7 +196,7 @@ import { WebsocketService } from '../../../services/websocket.service';
 
     .loading-text {
       color: #64748b;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .profile-card {
@@ -245,7 +237,7 @@ import { WebsocketService } from '../../../services/websocket.service';
     }
 
     .profile-info span {
-      font-size: 13px;
+      font-size: 14px;
       color: #64748b;
       overflow-wrap: anywhere;
     }
@@ -258,7 +250,7 @@ import { WebsocketService } from '../../../services/websocket.service';
       border-radius: 999px;
       background: #e7f6f3;
       color: #0f766e;
-      font-size: 11px;
+      font-size: 13px;
       font-weight: 600;
     }
 
@@ -283,17 +275,17 @@ import { WebsocketService } from '../../../services/websocket.service';
     }
 
     .field label {
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 600;
       color: #475569;
     }
 
     .field input {
-      height: 42px;
+      height: 44px;
       padding: 0 12px;
       border: 1px solid #cbd5e1;
       border-radius: 7px;
-      font-size: 13px;
+      font-size: 14px;
       background: #fff;
       color: #1e293b;
     }
@@ -311,7 +303,7 @@ import { WebsocketService } from '../../../services/websocket.service';
       border-radius: 7px;
       background: #0f766e;
       color: #fff;
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -327,7 +319,7 @@ import { WebsocketService } from '../../../services/websocket.service';
       border-radius: 6px;
       background: #dcfce7;
       color: #15803d;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .feedback.error {
@@ -347,7 +339,7 @@ import { WebsocketService } from '../../../services/websocket.service';
       border-radius: 8px;
       background: #fff;
       color: #b91c1c;
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
     }

@@ -71,6 +71,8 @@ export interface ParkingSlot {
   distance_cm: number;
   distance_measured?: boolean;
   updated_at?: string | null;
+  /** Giờ hết giữ chỗ của lượt đặt đang chờ khách tới */
+  reserved_until?: string | null;
 }
 
 export interface SlotCreateRequest {
@@ -111,6 +113,13 @@ export interface BookingResponse {
   created_at: string;
   expires_at: string;
   remaining_seconds: number;
+}
+
+export interface QrCheckResponse {
+  booking_id: number;
+  slot_id: number;
+  slot_code: string;
+  expires_at: string;
 }
 
 export interface BookingVerifyRequest {

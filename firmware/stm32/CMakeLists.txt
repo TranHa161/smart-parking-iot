@@ -11,7 +11,7 @@ set(CMAKE_C_EXTENSIONS ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 project(Smart_Parking_STM32 C ASM)
-option(APP_SLOTS_WITH_DISTANCE "Include measured distances in SLOTS (requires backend A7)" OFF)
+option(APP_SLOTS_LEGACY "Send SLOTS without distances (backend before A7)" OFF)
 
 file(GLOB CORE_SRC   CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/Core/Src/*.c")
 file(GLOB HAL_SRC    CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/Drivers/STM32F4xx_HAL_Driver/Src/*.c")
@@ -22,7 +22,7 @@ add_executable(${PROJECT_NAME} ${CORE_SRC} ${HAL_SRC} ${STARTUP_SRC})
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     USE_HAL_DRIVER
     STM32F401xE
-    $<$<BOOL:${APP_SLOTS_WITH_DISTANCE}>:APP_SLOTS_WITH_DISTANCE=1>
+    $<$<BOOL:${APP_SLOTS_LEGACY}>:APP_SLOTS_WITH_DISTANCE=0>
     $<$<CONFIG:Debug>:DEBUG>
 )
 target_include_directories(${PROJECT_NAME} PRIVATE

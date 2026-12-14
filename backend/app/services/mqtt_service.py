@@ -8,6 +8,7 @@ import re
 import select
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from typing import Optional
 
@@ -84,11 +85,34 @@ class MQTTService:
         self._cmd_worker_task: Optional[asyncio.Task] = None
         self._last_down_sent_at: float = 0.0
 
+        # Bản tin gần nhất cho trang Thiết bị (chỉ giữ trong bộ nhớ, mất khi khởi động lại)
+        self._message_seq = 0
+        self._message_lock = threading.Lock()
+        self.message_log: deque[dict] = deque(maxlen=200)
+
         # Cầu nối USB Serial
         self._serial_stop = False
         self._serial_thread: Optional[threading.Thread] = None
         self._serial_fds: dict[str, int] = {}
         self._serial_lock = threading.Lock()
+
+    def record_message(self, direction: str, topic: str, payload: str, source: str = "MQTT"):
+        """Ghi một bản tin đã nhận (UP) hoặc đã gửi (DOWN). Được gọi từ cả luồng paho lẫn event loop."""
+        with self._message_lock:
+            self._message_seq += 1
+            self.message_log.append({
+                "id": self._message_seq,
+                "time": format_utc_iso(utc_now()),
+                "direction": direction,
+                "source": source,
+                "topic": topic,
+                "payload": payload[:200],
+            })
+
+    def recent_messages(self) -> list[dict]:
+        """Mới nhất trước."""
+        with self._message_lock:
+            return list(reversed(self.message_log))
 
     @property
     def gateway_online(self) -> bool:
@@ -127,6 +151,7 @@ class MQTTService:
         self._recent_rfid_swipes.clear()
         self._cmd_heap.clear()
         self._last_down_sent_at = 0.0
+        self.message_log.clear()
 
     def set_event_loop(self, loop: asyncio.AbstractEventLoop):
         self.loop = loop
@@ -459,6 +484,7 @@ class MQTTService:
             return
         try:
             text = msg.payload.decode("utf-8").strip()
+            self.record_message("UP", msg.topic, text)
             if msg.topic in ("parking/gate/up", "parking/gate/status"):
                 if not text:
                     return
@@ -518,6 +544,8 @@ class MQTTService:
         from app.api.websocket import ws_manager
 
         now = utc_now()
+        if source == "USB":
+            self.record_message("UP", topic, line, source)
         if topic == "parking/gate/status":
             logger.info("Trạng thái Gateway (%s): %s", source, line)
             online = line.strip().lower() == "online"
@@ -692,6 +720,8 @@ class MQTTService:
             info = self.client.publish(topic, command, qos=1)
             logger.info("Đã phát MQTT tới [%s]: %s", topic, command)
             sent = info.rc == mqtt.MQTT_ERR_SUCCESS
+            if sent:
+                self.record_message("DOWN", topic, command)
 
         with self._serial_lock:
             serial_items = list(self._serial_fds.items())
@@ -699,6 +729,7 @@ class MQTTService:
             try:
                 os.write(fd, f"{command}\n".encode("utf-8"))
                 logger.info("🔌 [USB Serial -> %s]: %s", port, command)
+                self.record_message("DOWN", topic, command, "USB")
                 sent = True
             except OSError:
                 pass
@@ -735,6 +766,8 @@ class MQTTService:
         if self.client and self.is_connected:
             info = self.client.publish(topic, payload, qos=1)
             logger.info(f"Đã phát MQTT tới [{topic}]: {payload}")
+            if info.rc == mqtt.MQTT_ERR_SUCCESS:
+                self.record_message("DOWN", topic, payload)
             # OPEN_GATE on gate/down controls the real reader, barrier_cmd is for the simulator.
             return down_sent if action == "OPEN" else info.rc == mqtt.MQTT_ERR_SUCCESS
         logger.info(f"[Offline Mode] Lệnh Barrier được tạo: {payload}")
@@ -755,6 +788,8 @@ class MQTTService:
         if self.client and self.is_connected:
             info = self.client.publish(topic, payload, qos=1)
             logger.info(f"Đã phát MQTT tới [{topic}]: {payload}")
+            if info.rc == mqtt.MQTT_ERR_SUCCESS:
+                self.record_message("DOWN", topic, payload)
             return info.rc == mqtt.MQTT_ERR_SUCCESS
         logger.info(f"[Offline Mode] Lệnh đổi đèn LED slot hw_index={hw_index} sang {color}")
         return False

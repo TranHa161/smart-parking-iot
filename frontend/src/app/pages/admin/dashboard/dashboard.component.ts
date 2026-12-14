@@ -45,7 +45,6 @@ import { SlotStatus } from '../../../models/parking.models';
 import { SlotUpdatedData } from '../../../models/websocket.models';
 import { formatVnDate } from '../../../shared/date.util';
 
-
 @Component({
   selector: 'app-admin-dashboard',
   standalone: true,
@@ -60,11 +59,7 @@ import { formatVnDate } from '../../../shared/date.util';
 
         <div>
           <h1>Tổng quan</h1>
-          <p>
-            Theo dõi tình hình hoạt động
-            của hệ thống bãi đỗ xe
-          </p>
-        </div>
+          </div>
 
         <button
           class="date-button"
@@ -84,219 +79,47 @@ import { formatVnDate } from '../../../shared/date.util';
         </p>
       }
 
+      
 
-      <div class="realtime-information">
-
-        <div class="realtime-status">
-
-          <span
-            class="realtime-dot"
-            [class.online]="
-              websocketService.status() === 'CONNECTED'
-            "
-            [class.offline]="
-              websocketService.status() === 'DISCONNECTED' ||
-              websocketService.status() === 'UNAUTHORIZED'
-            "
-          ></span>
-
-          <strong>{{ realtimeLabel }}</strong>
-
-        </div>
-
-        @if (lastUpdated()) {
-
-          <span>
-            Đồng bộ HTTP:
-            {{ formatDate(lastUpdated()) }}
-          </span>
-
-        }
-
-        @if (lastRealtimeUpdate()) {
-
-          <span>
-            Sự kiện gần nhất:
-            {{ formatDate(lastRealtimeUpdate()) }}
-          </span>
-
-        }
-
-      </div>
-
-      @if (websocketService.status() !== 'CONNECTED') {
-
-        <div class="realtime-warning">
-
-          <i class="pi pi-info-circle"></i>
-
-          Realtime chưa kết nối.
-          Dữ liệu có thể chưa phản ánh trạng thái mới nhất.
-          Hãy nhấn Làm mới để đồng bộ thủ công.
-
-        </div>
-
+      @if (websocketService.status() !== 'CONNECTED' && websocketService.status() !== 'CONNECTING') {
+        <p class="realtime-warning">Mất kết nối trực tiếp, số liệu có thể đã cũ.</p>
       }
 
-      @if (errorMessage()) {
-
-        <p class="realtime-warning">
-          Một số dữ liệu có thể đang hiển thị
-          kết quả từ lần đồng bộ trước.
-        </p>
-
-      }
-
+      
 
       <!-- SLOT STATISTICS -->
 
-      <div class="stats-grid">
-
-        <div class="stat-card">
-
-          <div class="stat-icon blue">
-            <i class="pi pi-th-large"></i>
-          </div>
-
-          <span>Tổng số slot</span>
-
-          <strong>
-            {{ summary()?.total_slots ?? '—' }}
-          </strong>
-
-          <small>Trên toàn hệ thống</small>
-
-        </div>
-
-        <div class="stat-card">
-
-          <div class="stat-icon green">
-            <i class="pi pi-car"></i>
-          </div>
-
-          <span>Đang sử dụng</span>
-
-          <strong>
-            {{ summary()?.occupied_slots ?? '—' }}
-          </strong>
-
-          <small>
-            {{ summary() ? occupancyRate() + '%' : '—' }}
-            công suất
-          </small>
-
-        </div>
-
-        <div class="stat-card">
-
-          <div class="stat-icon orange">
-            <i class="pi pi-check-circle"></i>
-          </div>
-
-          <span>Còn trống</span>
-
-          <strong>
-            {{ summary()?.available_slots ?? '—' }}
-          </strong>
-
-          <small>Có thể đặt chỗ</small>
-
-        </div>
-
-        <div class="stat-card">
-
-          <div class="stat-icon purple">
-            <i class="pi pi-calendar"></i>
-          </div>
-
-          <span>Đã giữ chỗ</span>
-
-          <strong>
-            {{ summary()?.reserved_slots ?? '—' }}
-          </strong>
-
-          <small>Slot đang được giữ</small>
-
-        </div>
-
-      </div>
+      
 
       <!-- BUSINESS STATISTICS -->
 
       <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-icon green"><i class="pi pi-car"></i></div>
+          <span>Chỗ trống</span>
+          <strong>{{ summary() ? summary()!.available_slots + '/' + summary()!.total_slots : '—' }}</strong>
+        </div>
 
         <div class="stat-card">
-
-          <div class="stat-icon green">
-            <i class="pi pi-wallet"></i>
-          </div>
-
+          <div class="stat-icon blue"><i class="pi pi-wallet"></i></div>
           <span>Doanh thu hôm nay</span>
-
-          <strong class="money-value">
-            {{
-              summary()
-                ? formatCurrency(summary()!.today_revenue)
-                : '—'
-            }}
-          </strong>
-
-          <small>Theo dữ liệu Backend</small>
-
+          <strong class="money-value">{{ summary() ? formatCurrency(summary()!.today_revenue) : '—' }}</strong>
         </div>
 
         <div class="stat-card">
-
-          <div class="stat-icon blue">
-            <i class="pi pi-calendar-check"></i>
-          </div>
-
+          <div class="stat-icon purple"><i class="pi pi-calendar"></i></div>
           <span>Tổng lượt đặt chỗ</span>
-
-          <strong>
-            {{ summary()?.total_bookings ?? '—' }}
-          </strong>
-
-          <small>Toàn bộ thời gian</small>
-
+          <strong>{{ summary()?.total_bookings ?? '—' }}</strong>
+          @if (summary()) {
+            <small>{{ summary()!.no_show_rate }}% không đến</small>
+          }
         </div>
 
         <div class="stat-card">
-
-          <div class="stat-icon red">
-            <i class="pi pi-exclamation-circle"></i>
-          </div>
-
-          <span>Tỷ lệ no-show</span>
-
-          <strong>
-            {{
-              summary()
-                ? summary()!.no_show_rate + '%'
-                : '—'
-            }}
-          </strong>
-
-          <small>Tỷ lệ đặt chỗ hết hạn</small>
-
-        </div>
-
-        <div class="stat-card">
-
-          <div class="stat-icon orange">
-            <i class="pi pi-clock"></i>
-          </div>
-
+          <div class="stat-icon orange"><i class="pi pi-clock"></i></div>
           <span>Thời gian gửi trung bình</span>
-
-          <strong>
-            {{ summary()?.avg_parking_minutes ?? '—' }}
-          </strong>
-
-          <small>Phút / lượt gửi</small>
-
+          <strong>{{ summary() ? summary()!.avg_parking_minutes + ' phút' : '—' }}</strong>
         </div>
-
       </div>
 
       <div class="dashboard-grid">
@@ -308,8 +131,7 @@ import { formatVnDate } from '../../../shared/date.util';
           <div class="panel-heading">
 
             <div>
-              <h2>Lưu lượng xe theo giờ</h2>
-              <p>Số lượt xe vào trong ngày</p>
+              <h2>Lượt xe vào theo giờ</h2>
             </div>
 
             <span class="panel-tag">Hôm nay</span>
@@ -373,8 +195,7 @@ import { formatVnDate } from '../../../shared/date.util';
           <div class="panel-heading">
 
             <div>
-              <h2>Tỷ lệ sử dụng slot</h2>
-              <p>Tình trạng chỗ đỗ xe hiện tại</p>
+              <h2>Chỗ đỗ hiện tại</h2>
             </div>
 
           </div>
@@ -438,15 +259,14 @@ import { formatVnDate } from '../../../shared/date.util';
           <div class="panel-heading">
 
             <div>
-              <h2>Doanh thu</h2>
-              <p>Doanh thu 7 ngày gần nhất</p>
+              <h2>Doanh thu 7 ngày</h2>
             </div>
 
             <a
               class="panel-link"
-              routerLink="/admin/payments"
+              routerLink="/admin/revenue"
             >
-              Xem thanh toán
+              Chi tiết
             </a>
 
           </div>
@@ -504,13 +324,12 @@ import { formatVnDate } from '../../../shared/date.util';
           <div class="panel-heading">
 
             <div>
-              <h2>Trạng thái IoT</h2>
-              <p>Kết nối hệ thống thiết bị</p>
+              <h2>Thiết bị</h2>
             </div>
 
             <a
               class="panel-link"
-              routerLink="/admin/iot"
+              routerLink="/admin/parking-lots/iot"
             >
               Chi tiết
             </a>
@@ -520,8 +339,7 @@ import { formatVnDate } from '../../../shared/date.util';
           <div class="device-row">
 
             <div>
-              <strong>MQTT Broker</strong>
-              <p>Kết nối Backend với MQTT</p>
+              <strong>Máy chủ MQTT</strong>
             </div>
 
             <span
@@ -543,8 +361,7 @@ import { formatVnDate } from '../../../shared/date.util';
           <div class="device-row">
 
             <div>
-              <strong>ESP32 Gateway</strong>
-              <p>Thiết bị điều khiển trung tâm</p>
+              <strong>Mạch ESP32</strong>
             </div>
 
             <span
@@ -566,8 +383,7 @@ import { formatVnDate } from '../../../shared/date.util';
           <div class="device-row">
 
             <div>
-              <strong>Gateway last seen</strong>
-              <p>Lần hoạt động gần nhất</p>
+              <strong>Tín hiệu cuối</strong>
             </div>
 
             <small>
@@ -588,11 +404,10 @@ import { formatVnDate } from '../../../shared/date.util';
 
           <div>
             <h2>Hoạt động gần đây</h2>
-            <p>5 sự kiện cổng mới nhất</p>
           </div>
 
-          <a routerLink="/admin/iot">
-            Xem giám sát IoT
+          <a routerLink="/admin/parking-lots/iot">
+            Xem tất cả
           </a>
 
         </div>
@@ -681,8 +496,8 @@ import { formatVnDate } from '../../../shared/date.util';
 
     p {
       margin: 0;
-      color: #8993a0;
-      font-size: 12px;
+      color: #64748b;
+      font-size: 14px;
     }
 
     .date-button {
@@ -757,8 +572,8 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .stat-card > span {
-      color: #7c8795;
-      font-size: 12px;
+      color: #64748b;
+      font-size: 14px;
     }
 
     .stat-card > strong {
@@ -772,8 +587,8 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .stat-card > small {
-      color: #a0a8b2;
-      font-size: 11px;
+      color: #64748b;
+      font-size: 13px;
     }
 
     .dashboard-grid {
@@ -795,7 +610,7 @@ import { formatVnDate } from '../../../shared/date.util';
       background: #f2f4f6;
       padding: 6px 10px;
       border-radius: 5px;
-      font-size: 11px;
+      font-size: 13px;
       color: #657181;
       white-space: nowrap;
     }
@@ -820,14 +635,15 @@ import { formatVnDate } from '../../../shared/date.util';
 
     .chart-column {
       flex: 1;
+      min-width: 0;
       height: 100%;
       display: flex;
       flex-direction: column;
       justify-content: end;
       align-items: center;
       gap: 9px;
-      color: #929ba7;
-      font-size: 10px;
+      color: #64748b;
+      font-size: 12px;
     }
 
     .bar-wrapper {
@@ -851,7 +667,7 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .chart-summary {
-      font-size: 12px;
+      font-size: 14px;
       color: #64748b;
       margin-bottom: 10px;
     }
@@ -900,8 +716,8 @@ import { formatVnDate } from '../../../shared/date.util';
       display: flex;
       align-items: center;
       gap: 9px;
-      color: #7c8795;
-      font-size: 12px;
+      color: #64748b;
+      font-size: 14px;
     }
 
     .usage-legend strong {
@@ -937,7 +753,7 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .device-row strong {
-      font-size: 13px;
+      font-size: 14px;
       color: #263445;
     }
 
@@ -946,14 +762,14 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .device-row small {
-      font-size: 11px;
+      font-size: 13px;
       color: #64748b;
     }
 
     .device-status {
       padding: 6px 9px;
       border-radius: 20px;
-      font-size: 11px;
+      font-size: 13px;
       background: #f1f5f9;
       color: #64748b;
       white-space: nowrap;
@@ -972,7 +788,7 @@ import { formatVnDate } from '../../../shared/date.util';
     .panel-link,
     .alerts-panel a {
       color: #536b83;
-      font-size: 12px;
+      font-size: 14px;
       text-decoration: none;
     }
 
@@ -1002,14 +818,14 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .alert-row strong {
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 600;
     }
 
     .alert-row span,
     .alert-row small {
-      font-size: 11px;
-      color: #929ba7;
+      font-size: 13px;
+      color: #64748b;
     }
 
     .error-message {
@@ -1028,7 +844,7 @@ import { formatVnDate } from '../../../shared/date.util';
     .empty-text {
       padding: 25px 0;
       text-align: center;
-      color: #94a3b8;
+      color: #64748b;
     }
 
     @media(max-width: 1000px) {
@@ -1042,6 +858,8 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     @media(max-width: 560px) {
+      .chart { gap: 4px; }
+      .chart-column { font-size: 10px; }
       .stats-grid {
         gap: 9px;
       }
@@ -1067,42 +885,6 @@ import { formatVnDate } from '../../../shared/date.util';
       }
     }
 
-    .realtime-information {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px 20px;
-      padding: 12px 15px;
-      margin-bottom: 18px;
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 7px;
-      color: #64748b;
-      font-size: 12px;
-    }
-
-    .realtime-status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .realtime-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #94a3b8;
-      flex-shrink: 0;
-    }
-
-    .realtime-dot.online {
-      background: #25945c;
-    }
-
-    .realtime-dot.offline {
-      background: #dc2626;
-    }
-
     .realtime-warning {
       padding: 12px;
       margin-bottom: 18px;
@@ -1110,10 +892,14 @@ import { formatVnDate } from '../../../shared/date.util';
       border-radius: 7px;
       background: #fffbeb;
       color: #92400e;
-      font-size: 12px;
+      font-size: 14px;
       line-height: 1.6;
     }
 
+    .bar { background: var(--brand); }
+    .panel-heading h2 { margin: 0; }
+    .panel-link, .alerts-panel a { color: var(--brand); font-weight: 600; }
+    .date-button { min-height: 44px; }
   `]
 })
 
@@ -1157,12 +943,6 @@ export class DashboardComponent implements OnInit {
   readonly loading = signal(false);
 
   readonly errorMessage = signal('');
-
-  readonly lastUpdated =
-    signal<string | null>(null);
-
-  readonly lastRealtimeUpdate =
-    signal<string | null>(null);
 
   // ==========================
   // COMPUTED
@@ -1252,32 +1032,6 @@ export class DashboardComponent implements OnInit {
   }
 
   // ==========================
-  // REALTIME STATUS
-  // ==========================
-
-  get realtimeLabel(): string {
-
-    switch (this.websocketService.status()) {
-
-      case 'CONNECTED':
-        return 'Realtime đang hoạt động';
-
-      case 'CONNECTING':
-        return 'Đang kết nối Realtime';
-
-      case 'RECONNECTING':
-        return 'Đang kết nối lại';
-
-      case 'UNAUTHORIZED':
-        return 'Phiên kết nối không hợp lệ';
-
-      default:
-        return 'Realtime mất kết nối';
-
-    }
-  }
-
-  // ==========================
   // REFRESH PIPELINE
   // ==========================
 
@@ -1334,7 +1088,6 @@ export class DashboardComponent implements OnInit {
       .on('SLOT_UPDATED')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(data => {
-        this.lastRealtimeUpdate.set(new Date().toISOString());
         this.applySlotUpdateInMemory(data);
       });
 
@@ -1343,7 +1096,6 @@ export class DashboardComponent implements OnInit {
       .on('GATEWAY_STATUS')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(data => {
-        this.lastRealtimeUpdate.set(new Date().toISOString());
         this.gateway.update(current => ({
           mqtt_connected: current?.mqtt_connected ?? true,
           gateway_online: data.online,
@@ -1356,7 +1108,6 @@ export class DashboardComponent implements OnInit {
       .on('PAYMENT_CONFIRMED')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {
-        this.lastRealtimeUpdate.set(new Date().toISOString());
         this.revenueRefreshSubject.next();
       });
 
@@ -1378,7 +1129,6 @@ export class DashboardComponent implements OnInit {
         takeUntilDestroyed(this.destroyRef)
       )
       .subscribe(() => {
-        this.lastRealtimeUpdate.set(new Date().toISOString());
         this.activityRefreshSubject.next();
       });
 
@@ -1442,7 +1192,6 @@ export class DashboardComponent implements OnInit {
         if (result.summary !== null) this.summary.set(result.summary);
         if (result.revenue !== null) this.revenue.set(result.revenue);
         if (result.events !== null) this.events.set(result.events);
-        this.lastUpdated.set(new Date().toISOString());
       });
   }
 
@@ -1466,7 +1215,6 @@ export class DashboardComponent implements OnInit {
         if (result.summary !== null) this.summary.set(result.summary);
         if (result.traffic !== null) this.traffic.set(result.traffic);
         if (result.events !== null) this.events.set(result.events);
-        this.lastUpdated.set(new Date().toISOString());
       });
   }
 
@@ -1659,14 +1407,6 @@ export class DashboardComponent implements OnInit {
           }
         }
 
-        if (!this.errorMessage()) {
-
-          this.lastUpdated.set(
-            new Date().toISOString()
-          );
-
-        }
-
       },
 
       error: err => {
@@ -1805,7 +1545,7 @@ export class DashboardComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      message = 'Không thể kết nối Backend.';
+      message = 'Không kết nối được máy chủ.';
 
     } else if (httpErr?.status === 401) {
 
@@ -1817,7 +1557,7 @@ export class DashboardComponent implements OnInit {
 
     } else if (httpErr?.name === 'TimeoutError') {
 
-      message = 'Backend phản hồi quá thời gian chờ.';
+      message = 'Máy chủ phản hồi quá lâu.';
 
     } else if (
       typeof httpErr?.error?.detail === 'string'

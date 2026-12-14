@@ -18,7 +18,6 @@ import {
 
 import { FormsModule } from '@angular/forms';
 
-import { ButtonModule } from 'primeng/button';
 
 import {
   Subject,
@@ -65,8 +64,7 @@ import { formatVnDate } from '../../shared/date.util';
   imports: [
     CommonModule,
     FormsModule,
-    RouterLink,
-    ButtonModule
+    RouterLink
   ],
 
   template: `
@@ -74,186 +72,63 @@ import { formatVnDate } from '../../shared/date.util';
 
       <main class="page">
 
-        <div class="eyebrow">
-          ĐẶT CHỖ TRƯỚC
-        </div>
+        
 
-        <h1>Đăng ký slot gửi xe</h1>
+        <h1>Đặt chỗ</h1>
 
-        <p class="lead">
-
-          Chọn vị trí đỗ xe còn trống
-          và nhập biển số xe của bạn.
-
-        </p>
+        
 
         <!-- STEPPER -->
 
-        <div class="stepper">
-
-          <div class="step active">
-
-            <span class="step-num">1</span>
-
-            <span>Chọn thông tin</span>
-
-          </div>
-
-          <div class="step-line"></div>
-
-          <div
-            class="step"
-            [class.active]="submitting()"
-          >
-
-            <span class="step-num">2</span>
-
-            <span>Xác nhận</span>
-
-          </div>
-
-          <div class="step-line"></div>
-
-          <div class="step">
-
-            <span class="step-num">3</span>
-
-            <span>Mã QR</span>
-
-          </div>
-
-        </div>
+        
 
         <!-- REALTIME STATUS -->
 
-        <div class="booking-realtime">
+        
 
-          <div class="realtime-status">
-
-            <span
-              class="realtime-dot"
-              [class.online]="
-                websocketService.status() === 'CONNECTED'
-              "
-            ></span>
-
-            <strong>{{ realtimeLabel }}</strong>
-
-          </div>
-
-          @if (lastUpdated()) {
-
-            <span>
-
-              Đồng bộ HTTP:
-              {{ formatDate(lastUpdated()) }}
-
-            </span>
-
-          }
-
-          @if (lastRealtimeUpdate()) {
-
-            <span>
-
-              Realtime:
-              {{ formatDate(lastRealtimeUpdate()) }}
-
-            </span>
-
-          }
-
-          <button
-            pButton
-            type="button"
-            severity="secondary"
-            [outlined]="true"
-            [disabled]="loadingSlots() || submitting()"
-            (click)="loadSlots()"
-          >
-
-            <i
-              class="pi pi-refresh"
-              [class.pi-spin]="loadingSlots()"
-            ></i>
-
-            Làm mới
-
-          </button>
-
-        </div>
-
-        @if (
-          websocketService.status() !== 'CONNECTED'
-        ) {
-
-          <div class="booking-warning">
-
-            <i class="pi pi-info-circle"></i>
-
-            Realtime chưa kết nối.
-            Hệ thống sẽ cập nhật danh sách
-            slot qua HTTP.
-
-          </div>
-
-        }
+        
 
         @if (loadError()) {
-
-          <div class="booking-error">
-
-            <strong>
-              Không thể đồng bộ danh sách slot
-            </strong>
-
-            <p>{{ loadError() }}</p>
-
-            <span>
-
-              Vui lòng làm mới dữ liệu
-              trước khi đặt chỗ.
-
-            </span>
-
+          <div class="booking-error" role="alert">
+            {{ loadError() }}
+            <button type="button" class="history-link-btn" [disabled]="loadingSlots() || submitting()" (click)="loadSlots()">
+              Tải lại
+            </button>
           </div>
-
         }
 
         @if (activeBooking(); as current) {
           <section class="panel active-booking-card" role="status">
-            <div class="eyebrow">VÉ ĐANG HOẠT ĐỘNG</div>
             <h2>Bạn đang có vé #BK-{{ current.id }}</h2>
             <p class="lead">
-              Mỗi tài khoản chỉ có thể giữ một chỗ hoặc gửi một xe tại cùng một thời điểm.
+              Mỗi tài khoản chỉ giữ được một chỗ mỗi lần.
             </p>
 
             <div class="active-booking-meta">
               <div>
                 <span>Vị trí</span>
-                <strong>{{ current.slot_code || ('Slot #' + current.slot_id) }}</strong>
+                <strong>{{ current.slot_code || ('Chỗ #' + current.slot_id) }}</strong>
               </div>
               <div>
                 <span>Trạng thái</span>
                 <strong>{{ getActiveStatusLabel(current) }}</strong>
               </div>
               <div>
-                <span>Hạn QR / Tạo lúc</span>
+                <span>{{ current.status === 'PENDING' ? 'Giữ đến' : 'Đặt lúc' }}</span>
                 <strong>{{ formatDate(current.status === 'PENDING' ? current.expires_at : current.created_at) }}</strong>
               </div>
             </div>
 
             <div class="active-booking-actions">
               <button
-                pButton
+                class="app-button"
                 type="button"
-                icon="pi pi-qrcode"
                 (click)="openActiveBooking(current)"
               >
-                Xem vé / Mã QR
+                Xem mã QR
               </button>
               <a class="history-link-btn" routerLink="/history">
-                Xem lịch sử đặt chỗ
+                Lịch sử
               </a>
             </div>
           </section>
@@ -267,94 +142,22 @@ import { formatVnDate } from '../../shared/date.util';
 
           <section class="panel">
 
-            <h2>Thông tin đặt chỗ</h2>
-
-            <p
-              class="lead"
-              style="margin-bottom: 24px"
-            >
-
-              Chọn một slot đang khả dụng
-              trong hệ thống.
-
-            </p>
+            
 
             <!-- SLOT STATISTICS -->
 
-            <div class="booking-statistics">
-
-              <div class="booking-stat available">
-
-                <span>Còn trống</span>
-
-                <strong>
-                  {{ slotsLoaded() ? availableCount() : '—' }}
-                </strong>
-
-              </div>
-
-              <div class="booking-stat reserved">
-
-                <span>Đã đặt</span>
-
-                <strong>
-                  {{ slotsLoaded() ? reservedCount() : '—' }}
-                </strong>
-
-              </div>
-
-              <div class="booking-stat occupied">
-
-                <span>Có xe</span>
-
-                <strong>
-                  {{ slotsLoaded() ? occupiedCount() : '—' }}
-                </strong>
-
-              </div>
-
-            </div>
+            
 
             <!-- SLOT SELECTION -->
 
             <div class="form-field">
 
-              <label>Chọn slot *</label>
+              <h2>Chọn chỗ {{ slotsLoaded() ? '(còn ' + availableCount() + ')' : '' }}</h2>
 
-              <div class="slot-legend">
+              
 
-                <span>
-                  <i class="legend-dot available"></i>
-                  Còn trống
-                </span>
-
-                <span>
-                  <i class="legend-dot reserved"></i>
-                  Đã đặt
-                </span>
-
-                <span>
-                  <i class="legend-dot occupied"></i>
-                  Có xe
-                </span>
-
-                <span>
-                  <i class="legend-dot selected"></i>
-                  Đang chọn
-                </span>
-
-              </div>
-
-              @if (loadingSlots()) {
-
-                <p class="lead">
-
-                  <i class="pi pi-spin pi-spinner"></i>
-
-                  Đang cập nhật danh sách slot...
-
-                </p>
-
+              @if (loadingSlots() && !slotsLoaded()) {
+                <p class="lead">Đang tải...</p>
               }
 
               <div class="slot-grid">
@@ -425,8 +228,7 @@ import { formatVnDate } from '../../shared/date.util';
 
                 <p class="lead">
 
-                  Hiện không có slot nào
-                  trong hệ thống.
+                  Bãi chưa có chỗ đỗ nào.
 
                 </p>
 
@@ -440,8 +242,7 @@ import { formatVnDate } from '../../shared/date.util';
 
                 <div class="booking-warning">
 
-                  Bãi xe hiện không có
-                  chỗ đỗ khả dụng.
+                  Bãi đã hết chỗ.
 
                 </div>
 
@@ -508,14 +309,12 @@ import { formatVnDate } from '../../shared/date.util';
 
                 <p>
 
-                  Vui lòng kiểm tra lịch sử đặt chỗ
-                  trước khi gửi yêu cầu mới.
+                  Kiểm tra lịch sử trước khi đặt lại.
 
                 </p>
 
                 <a routerLink="/history">
-
-                  Kiểm tra lịch sử đặt chỗ
+                  Xem lịch sử
 
                 </a>
 
@@ -523,13 +322,31 @@ import { formatVnDate } from '../../shared/date.util';
 
             }
 
-            <!-- CONFIRM BUTTON -->
+            </section>
+
+          <!-- BOOKING SUMMARY -->
+
+          <aside class="panel">
+            <div class="summary-row">
+              <span>Vị trí</span>
+              <strong>{{ selectedSlot()?.code || 'Chưa chọn' }}</strong>
+            </div>
+
+            @if (configService.config(); as cfg) {
+              <div class="summary-row">
+                <span>Phí gửi xe</span>
+                <strong>{{ configService.formatHourlyRate(cfg.hourly_rate) }}/giờ</strong>
+              </div>
+
+              <div class="summary-row">
+                <span>Giữ chỗ trong</span>
+                <strong>{{ cfg.booking_expiration_minutes }} phút</strong>
+              </div>
+            }
 
             <button
-              pButton
+              class="app-button confirm"
               type="button"
-              icon="pi pi-arrow-right"
-              iconPos="right"
               [disabled]="!canConfirm()"
               (click)="confirm()"
             >
@@ -542,117 +359,7 @@ import { formatVnDate } from '../../shared/date.util';
 
             </button>
 
-          </section>
-
-          <!-- BOOKING SUMMARY -->
-
-          <aside class="panel">
-
-            <h2>Tóm tắt đặt chỗ</h2>
-
-            <p
-              class="lead"
-              style="margin-bottom: 18px"
-            >
-
-              Kiểm tra thông tin trước
-              khi xác nhận.
-
-            </p>
-
-            <div class="summary-row">
-
-              <span>Bãi xe</span>
-
-              <strong>Smart Parking IoT</strong>
-
-            </div>
-
-            <div class="summary-row">
-
-              <span>Slot</span>
-
-              <strong>
-
-                {{ selectedSlot()?.code || 'Chưa chọn' }}
-
-              </strong>
-
-            </div>
-
-            <div class="summary-row">
-
-              <span>Trạng thái</span>
-
-              <strong
-                [class.available-text]="
-                  selectedSlot()?.status === 'AVAILABLE'
-                "
-              >
-
-                {{
-                  selectedSlot()
-                    ? getSlotStatusLabel(
-                        selectedSlot()!.status
-                      )
-                    : 'Chưa chọn'
-                }}
-
-              </strong>
-
-            </div>
-
-            <div class="summary-row">
-
-              <span>Biển số xe</span>
-
-              <strong>
-
-                {{ plate.trim() || 'Chưa nhập' }}
-
-              </strong>
-
-            </div>
-
-            @if (configService.config(); as cfg) {
-              <div class="summary-row">
-                <span>Phí gửi xe</span>
-                <strong>{{ configService.formatHourlyRate(cfg.hourly_rate) }}/giờ</strong>
-              </div>
-
-              <div class="summary-row">
-                <span>Thời hạn giữ chỗ</span>
-                <strong>{{ cfg.booking_expiration_minutes }} phút</strong>
-              </div>
-            }
-
-            <div class="notice">
-
-              <i class="pi pi-info-circle"></i>
-
-              <span>
-                @if (configService.config(); as cfg) {
-                  Giá gửi xe {{ configService.formatHourlyRate(cfg.hourly_rate) }}/giờ, làm tròn lên theo giờ.
-                  Sau khi đặt chỗ thành công, mã QR có hiệu lực trong {{ cfg.booking_expiration_minutes }} phút.
-                } @else {
-                  Sau khi đặt chỗ thành công, hệ thống sẽ cấp mã QR.
-                  Bạn cần xuất trình mã QR tại cổng trong thời hạn được quy định.
-                }
-              </span>
-
-            </div>
-
-            <div class="booking-warning">
-
-              <i class="pi pi-clock"></i>
-
-              Việc chọn slot chưa giữ chỗ.
-
-              Vị trí chỉ được giữ khi Backend
-              xác nhận đặt chỗ thành công.
-
-            </div>
-
+            <p class="lead">Chỗ chỉ được giữ sau khi bạn bấm xác nhận.</p>
           </aside>
 
         </div>
@@ -664,24 +371,6 @@ import { formatVnDate } from '../../shared/date.util';
   `,
 
   styles: [`
-
-    .booking-realtime {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px 20px;
-      padding: 12px 15px;
-      margin: 20px 0;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      background: #f8fafc;
-      color: #64748b;
-      font-size: 12px;
-    }
-
-    .booking-realtime button {
-      margin-left: auto;
-    }
 
     .active-booking-card {
       margin-top: 12px;
@@ -702,7 +391,7 @@ import { formatVnDate } from '../../shared/date.util';
 
     .active-booking-meta span {
       display: block;
-      font-size: 12px;
+      font-size: 14px;
       color: #64748b;
       margin-bottom: 4px;
     }
@@ -726,7 +415,7 @@ import { formatVnDate } from '../../shared/date.util';
       background: #fff;
       color: #334155;
       font-weight: 600;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     @media (max-width: 640px) {
@@ -735,29 +424,12 @@ import { formatVnDate } from '../../shared/date.util';
       }
     }
 
-    .realtime-status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .realtime-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #d97706;
-    }
-
-    .realtime-dot.online {
-      background: #16a34a;
-    }
-
     .booking-warning,
     .booking-error {
       padding: 12px 14px;
       margin: 14px 0;
       border-radius: 7px;
-      font-size: 12px;
+      font-size: 14px;
       line-height: 1.7;
     }
 
@@ -776,86 +448,6 @@ import { formatVnDate } from '../../shared/date.util';
     .booking-warning p,
     .booking-error p {
       margin: 8px 0;
-    }
-
-    .booking-statistics {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-      margin-bottom: 24px;
-    }
-
-    .booking-stat {
-      padding: 14px;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      text-align: center;
-    }
-
-    .booking-stat span {
-      display: block;
-      font-size: 12px;
-    }
-
-    .booking-stat strong {
-      display: block;
-      margin-top: 8px;
-      font-size: 25px;
-    }
-
-    .booking-stat.available {
-      color: #15803d;
-      background: #f0fdf4;
-      border-color: #bbf7d0;
-    }
-
-    .booking-stat.reserved {
-      color: #b45309;
-      background: #fffbeb;
-      border-color: #fde68a;
-    }
-
-    .booking-stat.occupied {
-      color: #b91c1c;
-      background: #fef2f2;
-      border-color: #fecaca;
-    }
-
-    .slot-legend {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin: 14px 0;
-      font-size: 11px;
-      color: #64748b;
-    }
-
-    .slot-legend span {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-    }
-
-    .legend-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-    }
-
-    .legend-dot.available {
-      background: #22c55e;
-    }
-
-    .legend-dot.reserved {
-      background: #f59e0b;
-    }
-
-    .legend-dot.occupied {
-      background: #ef4444;
-    }
-
-    .legend-dot.selected {
-      background: #2563eb;
     }
 
     .slot-grid {
@@ -885,7 +477,7 @@ import { formatVnDate } from '../../shared/date.util';
     }
 
     .slot-button small {
-      font-size: 10px;
+      font-size: 12px;
     }
 
     .slot-button.available {
@@ -918,23 +510,7 @@ import { formatVnDate } from '../../shared/date.util';
       opacity: .75;
     }
 
-    .available-text {
-      color: #15803d;
-    }
-
     @media (max-width: 600px) {
-
-      .booking-realtime {
-        align-items: flex-start;
-      }
-
-      .booking-realtime button {
-        margin-left: 0;
-      }
-
-      .booking-stat {
-        padding: 10px;
-      }
 
       .slot-grid {
         grid-template-columns: repeat(3, 1fr);
@@ -942,6 +518,12 @@ import { formatVnDate } from '../../shared/date.util';
 
     }
 
+    h1 { margin-top: 0; }
+    .slot-button strong { font-size: 18px; }
+    .slot-button.selected { color: #fff; background: var(--brand); border-color: var(--brand); }
+    .slot-button:disabled { text-decoration: none; }
+    .booking-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .confirm { width: 100%; min-height: 48px; justify-content: center; margin: 18px 0 12px; }
   `]
 
 })
@@ -1008,12 +590,6 @@ export class BookingComponent implements OnInit {
 
   readonly activeBooking = signal<BookingResponse | null>(null);
 
-  readonly lastUpdated =
-    signal<string | null>(null);
-
-  readonly lastRealtimeUpdate =
-    signal<string | null>(null);
-
   plate = '';
 
   // ==========================
@@ -1035,26 +611,6 @@ export class BookingComponent implements OnInit {
     this.slots().filter(
 
       slot => slot.status === 'AVAILABLE'
-
-    ).length
-
-  );
-
-  readonly reservedCount = computed(() =>
-
-    this.slots().filter(
-
-      slot => slot.status === 'RESERVED'
-
-    ).length
-
-  );
-
-  readonly occupiedCount = computed(() =>
-
-    this.slots().filter(
-
-      slot => slot.status === 'OCCUPIED'
 
     ).length
 
@@ -1227,7 +783,7 @@ export class BookingComponent implements OnInit {
 
       this.selectionMessage.set(
 
-        'Mã slot không hợp lệ. ' +
+        'Mã chỗ không hợp lệ. ' +
 
         'Vui lòng chọn vị trí khác.'
 
@@ -1271,33 +827,9 @@ export class BookingComponent implements OnInit {
 
       'không còn khả dụng. ' +
 
-      'Vui lòng chọn slot khác.'
+      'Vui lòng chọn chỗ khác.'
 
     );
-
-  }
-
-  // ==========================
-  // REALTIME STATUS
-  // ==========================
-
-  get realtimeLabel(): string {
-
-    switch (this.websocketService.status()) {
-
-      case 'CONNECTED':
-        return 'Realtime đang hoạt động';
-
-      case 'CONNECTING':
-        return 'Đang kết nối';
-
-      case 'RECONNECTING':
-        return 'Đang kết nối lại';
-
-      default:
-        return 'Realtime chưa kết nối';
-
-    }
 
   }
 
@@ -1435,12 +967,6 @@ export class BookingComponent implements OnInit {
 
           );
 
-          this.lastUpdated.set(
-
-            new Date().toISOString()
-
-          );
-
         },
 
         error: err => {
@@ -1453,7 +979,7 @@ export class BookingComponent implements OnInit {
 
               err,
 
-              'Không thể tải danh sách slot.'
+              'Không thể tải danh sách chỗ.'
 
             )
 
@@ -1543,12 +1069,6 @@ export class BookingComponent implements OnInit {
       return;
 
     }
-
-    this.lastRealtimeUpdate.set(
-
-      new Date().toISOString()
-
-    );
 
     const existingSlot = this.slots().find(
 
@@ -1643,7 +1163,7 @@ export class BookingComponent implements OnInit {
 
       this.selectionMessage.set(
 
-        'Slot bạn đang chọn không còn khả dụng. ' +
+        'Chỗ bạn đang chọn không còn khả dụng. ' +
 
         'Vui lòng chọn một vị trí khác.'
 
@@ -1728,7 +1248,7 @@ export class BookingComponent implements OnInit {
 
       this.selectionMessage.set(
 
-        'Slot này hiện không còn khả dụng.'
+        'Chỗ này hiện không còn khả dụng.'
 
       );
 
@@ -1760,7 +1280,7 @@ export class BookingComponent implements OnInit {
 
       this.error.set(
 
-        'Vui lòng chọn một slot còn trống ' +
+        'Vui lòng chọn một chỗ còn trống ' +
 
         'và kiểm tra trạng thái đồng bộ.'
 
@@ -1873,7 +1393,7 @@ export class BookingComponent implements OnInit {
 
             this.error.set(
 
-              'Backend đã trả về thông tin đặt chỗ, ' +
+              'Máy chủ đã trả về thông tin đặt chỗ, ' +
 
               'nhưng không thể mở trang xác nhận. ' +
 
@@ -1925,7 +1445,7 @@ export class BookingComponent implements OnInit {
 
             'Chưa xác định được kết quả đặt chỗ. ' +
 
-            'Yêu cầu có thể đã được Backend xử lý. ' +
+            'Yêu cầu có thể đã được máy chủ xử lý. ' +
 
             'Không gửi lại trước khi kiểm tra lịch sử.'
 
@@ -2025,13 +1545,13 @@ export class BookingComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      return 'Không thể kết nối Backend.';
+      return 'Không kết nối được máy chủ.';
 
     }
 
     if (httpErr?.name === 'TimeoutError') {
 
-      return 'Backend phản hồi quá thời gian chờ.';
+      return 'Máy chủ phản hồi quá lâu.';
 
     }
 
@@ -2067,7 +1587,7 @@ export class BookingComponent implements OnInit {
 
       return 'Không thể đặt chỗ do xung đột trạng thái. ' +
 
-        'Vui lòng kiểm tra slot và lịch sử đặt chỗ.';
+        'Vui lòng kiểm tra chỗ và lịch sử đặt chỗ.';
 
     }
 

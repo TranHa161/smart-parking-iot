@@ -21,7 +21,8 @@ import {
   PaymentConfirmResponse,
   ExitConfirmRequest,
   ExitConfirmResponse,
-  ParkingSession
+  ParkingSession,
+  MqttMessage
 } from '../models/gate.models';
 
 @Injectable({
@@ -38,6 +39,10 @@ export class GateService {
     return this.http.get<GatewayStatus>(
       `${this.apiUrl}/status`
     );
+  }
+
+  getMqttLog(): Observable<MqttMessage[]> {
+    return this.http.get<MqttMessage[]>(`${this.apiUrl}/mqtt-log`);
   }
 
   getCards(): Observable<RfidCard[]> {

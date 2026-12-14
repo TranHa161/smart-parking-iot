@@ -11,7 +11,8 @@ import {
   BookingCreateRequest,
   BookingResponse,
   BookingVerifyRequest,
-  BookingVerifyResponse
+  BookingVerifyResponse,
+  QrCheckResponse
 } from '../models/parking.models';
 
 @Injectable({
@@ -62,6 +63,11 @@ export class BookingService {
       `${this.apiUrl}/${id}/cancel`,
       {}
     );
+  }
+
+  // Bảo vệ kiểm tra QR ngay khi quét, chưa cấp thẻ
+  checkQr(token: string): Observable<QrCheckResponse> {
+    return this.http.post<QrCheckResponse>(`${this.apiUrl}/check-qr`, { qr_code_token: token });
   }
 
   // Danh sách booking toàn bãi cho Admin (phân trang server)

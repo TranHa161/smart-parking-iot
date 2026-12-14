@@ -30,10 +30,10 @@
 #define SYNC_PERIOD_MS              10000U /* gui SLOTS dinh ky (heartbeat); van gui ngay khi doi trang thai */
 #define SERVER_REPLY_TIMEOUT_MS     5000U  /* cho server tra loi sau khi quet the       */
 /* 1 = gui "SLOTS:s1,s2,s3;d1,d2,d3" kem khoang cach (cm, 999 = do loi).
- * 0 = gui dang cu "SLOTS:s1,s2,s3". CHI bat 1 khi backend da doc duoc dang moi
- *     (viec A7 trong docs/task-split-2026-12-10.md), neu khong backend bo ca ban tin. */
+ * 0 = gui dang cu "SLOTS:s1,s2,s3", chi dung voi backend cu chua co viec A7
+ *     (docs/task-split-2026-12-10.md). */
 #ifndef APP_SLOTS_WITH_DISTANCE
-#define APP_SLOTS_WITH_DISTANCE     0
+#define APP_SLOTS_WITH_DISTANCE     1
 #endif
 
 /* ---- Giao dien LCD ------------------------------------------------------ */

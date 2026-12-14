@@ -14,7 +14,7 @@ import { ConfirmationComponent } from './pages/confirmation/confirmation.compone
 import { AccountComponent } from './pages/customer/account/account.component';
 
 //admin
-import { adminGuard, customerGuard, staffGuard } from './guards/auth-guard';
+import { adminGuard, customerGuard, gateGuard, homeGuard, staffGuard } from './guards/auth-guard';
 
 
 export const routes: Routes = [
@@ -43,7 +43,7 @@ export const routes: Routes = [
     children: [
       {
         path: '',
-        redirectTo: 'check-in',
+        redirectTo: 'dashboard',
         pathMatch: 'full'
       },
       {
@@ -54,7 +54,7 @@ export const routes: Routes = [
       {
         path: 'check-in',
         loadComponent: () => import('./pages/admin/check-in/check-in.component').then(m => m.CheckInComponent),
-        canActivate: [staffGuard]
+        canActivate: [gateGuard]
       },
       {
         path: 'customers',
@@ -79,13 +79,19 @@ export const routes: Routes = [
       {
         path: 'payments',
         loadComponent: () => import('./pages/admin/payments/payments.component').then(m => m.PaymentsComponent),
-        canActivate: [staffGuard]
+        canActivate: [gateGuard]
       },
       {
-        path: 'iot',
-        loadComponent: () => import('./pages/admin/iot/iot.component').then(m => m.IotComponent),
-        canActivate: [staffGuard]
+        path: 'revenue',
+        loadComponent: () => import('./pages/admin/payments/revenue-report/revenue-report').then(m => m.RevenueReportComponent),
+        canActivate: [adminGuard]
       },
+      {
+        path: 'parking-lots/iot',
+        loadComponent: () => import('./pages/admin/iot/iot.component').then(m => m.IotComponent),
+        canActivate: [adminGuard]
+      },
+      { path: 'iot', redirectTo: 'parking-lots/iot', pathMatch: 'full' },
       {
         path: 'account',
         loadComponent: () => import('./pages/customer/account/account.component').then(m => m.AccountComponent),
@@ -101,7 +107,8 @@ export const routes: Routes = [
     children: [
       {
         path: 'home',
-        component: HomeComponent
+        component: HomeComponent,
+        canActivate: [homeGuard]
       },
       {
         path: 'booking',

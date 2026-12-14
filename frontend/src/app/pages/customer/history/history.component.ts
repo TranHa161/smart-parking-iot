@@ -54,13 +54,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       <div class="page-header">
 
         <div>
-          <div class="eyebrow">PARKSMART</div>
-
-          <h1>Lịch sử đặt chỗ</h1>
-
-          <p class="page-description">
-            Quản lý và theo dõi các phiên gửi xe của bạn.
-          </p>
+          <h1>Lịch sử gửi xe</h1>
         </div>
 
         <a class="primary-button" routerLink="/booking">
@@ -72,139 +66,20 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
 
       <!-- REALTIME STATUS -->
 
-      <div class="realtime-bar">
+      
 
-        <div class="realtime-status">
-
-          <span
-            class="realtime-dot"
-            [class.online]="
-              websocketService.status() === 'CONNECTED'
-            "
-          ></span>
-
-          <strong>{{ realtimeLabel }}</strong>
-
-        </div>
-
-        @if (lastUpdated()) {
-          <span>
-            Đồng bộ: {{ formatDate(lastUpdated()) }}
-          </span>
-        }
-
-        <button
-          type="button"
-          class="refresh-button"
-          [disabled]="loading()"
-          (click)="loadHistory()"
-        >
-          <i
-            class="pi pi-refresh"
-            [class.pi-spin]="loading()"
-          ></i>
-
-          Làm mới
-        </button>
-
-      </div>
-
-      @if (websocketService.status() !== 'CONNECTED') {
-
-        <div class="warning-box">
-
-          <i class="pi pi-info-circle"></i>
-
-          Realtime chưa kết nối.
-          Hệ thống sẽ định kỳ cập nhật qua HTTP.
-
-        </div>
-
-      }
+      
 
       @if (error()) {
-
         <div class="error-box" role="alert">
-
-          <i class="pi pi-exclamation-circle"></i>
-
           {{ error() }}
-
-          @if (history().length > 0) {
-            <p>
-              Dữ liệu bên dưới có thể chưa được cập nhật.
-            </p>
-          }
-
+          <button type="button" class="clear-button" [disabled]="loading()" (click)="loadHistory()">Tải lại</button>
         </div>
-
       }
 
       <!-- SUMMARY CARDS -->
 
-      <div class="stats-grid">
-
-        <article class="stat-card">
-
-          <div class="stat-icon blue">
-            <i class="pi pi-calendar"></i>
-          </div>
-
-          <div>
-            <span>Đặt chỗ đã tải</span>
-            <strong>
-              {{ historyLoaded() ? history().length : '—' }}
-            </strong>
-          </div>
-
-        </article>
-
-        <article class="stat-card">
-
-          <div class="stat-icon orange">
-            <i class="pi pi-clock"></i>
-          </div>
-
-          <div>
-            <span>Đang hoạt động</span>
-            <strong>
-              {{ historyLoaded() ? activeCount() : '—' }}
-            </strong>
-          </div>
-
-        </article>
-
-        <article class="stat-card">
-
-          <div class="stat-icon green">
-            <i class="pi pi-check-circle"></i>
-          </div>
-
-          <div>
-            <span>Đã hoàn thành</span>
-            <strong>
-              {{ historyLoaded() ? completedCount() : '—' }}
-            </strong>
-          </div>
-
-        </article>
-
-        <article class="stat-card">
-
-          <div class="stat-icon gray">
-            <i class="pi pi-times-circle"></i>
-          </div>
-
-          <div>
-            <span>Đã hủy / hết hạn</span>
-            <strong>
-              {{ historyLoaded() ? closedCount() : '—' }}
-            </strong>
-          </div>
-
-        </article>
-
-      </div>
+      
 
       <!-- HISTORY PANEL -->
 
@@ -251,7 +126,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
 
             <input
               type="text"
-              placeholder="Tìm mã đặt chỗ, slot, biển số..."
+              placeholder="Tìm mã vé, vị trí, biển số..."
               aria-label="Tìm kiếm đặt chỗ"
               [ngModel]="searchText()"
               (ngModelChange)="onSearch($event)"
@@ -259,47 +134,16 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
 
           </div>
 
-          <select
-            class="filter-select"
-            aria-label="Lọc trạng thái"
-            [ngModel]="selectedStatus()"
-            (ngModelChange)="changeStatus($event)"
-          >
-            <option value="">Tất cả trạng thái</option>
-            <option value="PENDING">Đang giữ chỗ</option>
-            <option value="VERIFIED">Đã xác minh QR</option>
-            <option value="PARKING">Đang gửi xe</option>
-            <option value="PAYMENT_PENDING">Chờ thanh toán</option>
-            <option value="PAID">Đã thanh toán</option>
-            <option value="EXITED">Đã hoàn thành</option>
-            <option value="EXPIRED">Hết hạn</option>
-            <option value="CANCELLED">Đã hủy</option>
-          </select>
+          
 
-          @if (searchText() || selectedStatus()) {
-
-            <button
-              type="button"
-              class="clear-button"
-              (click)="clearFilters()"
-            >
-              <i class="pi pi-filter-slash"></i>
-              Xóa bộ lọc
-            </button>
-
-          }
+          
 
         </div>
 
         <!-- LOADING -->
 
-        @if (loading()) {
-
-          <div class="loading-message">
-            <i class="pi pi-spinner pi-spin"></i>
-            Đang cập nhật lịch sử đặt chỗ...
-          </div>
-
+        @if (loading() && !historyLoaded()) {
+          <div class="loading-message">Đang tải...</div>
         }
 
         <!-- HISTORY TABLE -->
@@ -312,15 +156,13 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
 
               <thead>
                 <tr>
-                  <th>Mã đặt chỗ</th>
-                  <th>Thời gian đặt</th>
-                  <th>Slot</th>
-                  <th>Biển số xe</th>
-                  <th>Thời gian vào</th>
-                  <th>Thời gian ra</th>
-                  <th>Phí ghi nhận</th>
+                  <th>Vé</th>
+                  <th>Vị trí</th>
+                  <th>Vào</th>
+                  <th>Ra</th>
+                  <th>Phí</th>
                   <th>Trạng thái</th>
-                  <th>Chi tiết</th>
+                  <th></th>
                 </tr>
               </thead>
 
@@ -332,42 +174,15 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
                 ) {
 
                   <tr>
-
-                    <td class="booking-code-cell">
-                      BK-{{ item.id }}
+                    <td class="cell-code">
+                      <strong>BK-{{ item.id }}</strong>
+                      <small>{{ item.license_plate || formatDate(item.created_at) }}</small>
                     </td>
-
-                    <td>
-                      {{ formatDate(item.created_at) }}
-                    </td>
-
-                    <td>
-                      <span class="slot-code">
-                        {{
-                          item.slot_code ||
-                          ('Slot ' + item.slot_id)
-                        }}
-                      </span>
-                    </td>
-
-                    <td>
-                      {{ item.license_plate || '—' }}
-                    </td>
-
-                    <td>
-                      {{ formatDate(item.time_in) }}
-                    </td>
-
-                    <td>
-                      {{ formatDate(item.time_out) }}
-                    </td>
-
-                    <td class="fee-cell">
-                      {{ formatCurrency(item.total_fee) }}
-                    </td>
-
-                    <td>
-
+                    <td data-label="Vị trí">{{ item.slot_code || 'Chỗ ' + item.slot_id }}</td>
+                    <td data-label="Vào">{{ formatDate(item.time_in) }}</td>
+                    <td data-label="Ra">{{ formatDate(item.time_out) }}</td>
+                    <td data-label="Phí"><strong>{{ formatCurrency(item.total_fee) }}</strong></td>
+                    <td class="cell-status">
                       <span
                         class="status-badge"
                         [class]="
@@ -377,54 +192,29 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
                       >
                         {{ getStatusText(getDisplayStatus(item)) }}
                       </span>
-
                     </td>
-
-                    <td>
-
-                      <button
-                        type="button"
-                        class="detail-button"
-                        (click)="viewBooking(item)"
-                      >
-
-                        <i
-                          class="pi"
-                          [class.pi-qrcode]="
-                            item.status === 'PENDING'
-                          "
-                          [class.pi-eye]="
-                            item.status !== 'PENDING'
-                          "
-                        ></i>
-
-                        {{
-                          item.status === 'PENDING'
-                            ? 'Chi tiết / QR'
-                            : 'Xem chi tiết'
-                        }}
-
+                    <td class="cell-action">
+                      <button type="button" class="detail-button" (click)="viewBooking(item)">
+                        {{ item.status === 'PENDING' ? 'Mở mã QR' : 'Chi tiết' }}
                       </button>
-
                     </td>
-
                   </tr>
 
                 } @empty {
 
                   <tr>
-                    <td colspan="9">
+                    <td colspan="7">
 
                       <div class="empty-state">
 
                         <i class="pi pi-calendar-times"></i>
 
-                        <h3>Không có kết quả</h3>
+                        
 
                         <p>
                           {{
                             history().length === 0
-                              ? 'Bạn chưa có thông tin đặt chỗ.'
+                              ? 'Bạn chưa đặt chỗ lần nào.'
                               : 'Không tìm thấy đặt chỗ phù hợp.'
                           }}
                         </p>
@@ -468,21 +258,12 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
           <div class="table-footer">
 
             <span>
-              Hiển thị {{ rangeStart() }}–{{ rangeEnd() }}
-              / {{ filteredHistory().length }} kết quả
+              {{ filteredHistory().length }} vé
             </span>
 
             <div class="pagination">
 
-              <select
-                aria-label="Số dòng mỗi trang"
-                [ngModel]="pageSize()"
-                (ngModelChange)="changePageSize($event)"
-              >
-                <option [ngValue]="5">5 dòng</option>
-                <option [ngValue]="10">10 dòng</option>
-                <option [ngValue]="20">20 dòng</option>
-              </select>
+              
 
               <button
                 type="button"
@@ -514,18 +295,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
 
       </section>
 
-      <!-- API LIMIT NOTE -->
-
-      <div class="history-note">
-
-        <i class="pi pi-info-circle"></i>
-
-        Thống kê, tìm kiếm và phân trang dựa trên
-        danh sách đặt chỗ mà Backend trả về.
-
       </div>
-
-    </div>
   `,
 
   styles: [`
@@ -551,24 +321,10 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       margin-bottom: 24px;
     }
 
-    .eyebrow {
-      color: #287d72;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 1.5px;
-      margin-bottom: 8px;
-    }
-
     h1 {
       font-size: 26px;
       font-weight: 700;
       margin: 0 0 8px;
-    }
-
-    .page-description {
-      color: #64748b;
-      font-size: 13px;
-      margin: 0;
     }
 
     .primary-button {
@@ -579,62 +335,16 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       border: none;
       border-radius: 7px;
       padding: 12px 18px;
-      background: #287d72;
+      background: var(--brand);
       color: white;
       text-decoration: none;
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
     }
 
     .primary-button:hover {
-      background: #20665d;
-    }
-
-    .realtime-bar {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px 20px;
-      padding: 12px 16px;
-      margin-bottom: 20px;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      background: #f8fafc;
-      color: #64748b;
-      font-size: 12px;
-    }
-
-    .realtime-status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .realtime-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: #d97706;
-    }
-
-    .realtime-dot.online {
-      background: #16a34a;
-      box-shadow: 0 0 0 4px #dcfce7;
-    }
-
-    .refresh-button {
-      margin-left: auto;
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      background: white;
-      padding: 8px 12px;
-      color: #475569;
-      cursor: pointer;
-      font-size: 12px;
+      background: var(--brand);
     }
 
     button:disabled {
@@ -642,88 +352,18 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       cursor: not-allowed;
     }
 
-    .warning-box,
     .error-box {
       padding: 14px 16px;
       margin-bottom: 20px;
       border-radius: 8px;
-      font-size: 13px;
+      font-size: 14px;
       line-height: 1.6;
-    }
-
-    .warning-box {
-      background: #fffbeb;
-      border: 1px solid #fde68a;
-      color: #92400e;
     }
 
     .error-box {
       background: #fef2f2;
       border: 1px solid #fecaca;
       color: #b91c1c;
-    }
-
-    .error-box p {
-      margin: 8px 0 0;
-    }
-
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 16px;
-      margin-bottom: 24px;
-    }
-
-    .stat-card {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 20px;
-      background: white;
-      border: 1px solid #e2e8f0;
-      border-radius: 10px;
-    }
-
-    .stat-icon {
-      display: grid;
-      place-items: center;
-      flex-shrink: 0;
-      width: 46px;
-      height: 46px;
-      border-radius: 10px;
-      font-size: 20px;
-    }
-
-    .stat-icon.blue {
-      background: #eff6ff;
-      color: #2563eb;
-    }
-
-    .stat-icon.orange {
-      background: #fff7ed;
-      color: #ea580c;
-    }
-
-    .stat-icon.green {
-      background: #f0fdf4;
-      color: #16a34a;
-    }
-
-    .stat-icon.gray {
-      background: #f1f5f9;
-      color: #64748b;
-    }
-
-    .stat-card span {
-      display: block;
-      color: #64748b;
-      font-size: 12px;
-      margin-bottom: 6px;
-    }
-
-    .stat-card strong {
-      font-size: 25px;
-      font-weight: 700;
     }
 
     .history-panel {
@@ -751,13 +391,13 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       background: transparent;
       color: #64748b;
       cursor: pointer;
-      font-size: 13px;
+      font-size: 14px;
       white-space: nowrap;
     }
 
     .history-tabs button.active {
-      color: #287d72;
-      border-bottom-color: #287d72;
+      color: var(--brand);
+      border-bottom-color: var(--brand);
       font-weight: 600;
     }
 
@@ -765,8 +405,8 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       padding: 3px 7px;
       border-radius: 10px;
       background: #e8f5f1;
-      color: #287d72;
-      font-size: 10px;
+      color: var(--brand);
+      font-size: 12px;
     }
 
     .toolbar {
@@ -780,7 +420,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
     .search-box {
       flex: 1;
       min-width: 200px;
-      height: 42px;
+      height: 44px;
       display: flex;
       align-items: center;
       gap: 10px;
@@ -790,7 +430,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
     }
 
     .search-box i {
-      color: #94a3b8;
+      color: #64748b;
       font-size: 14px;
     }
 
@@ -799,18 +439,8 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       height: 100%;
       border: none;
       outline: none;
-      font-size: 13px;
+      font-size: 14px;
       background: transparent;
-    }
-
-    .filter-select,
-    .pagination select {
-      padding: 10px 12px;
-      border: 1px solid #dce1e7;
-      border-radius: 7px;
-      background: white;
-      color: #475569;
-      font-size: 12px;
     }
 
     .clear-button {
@@ -822,7 +452,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       padding: 10px 12px;
       background: white;
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
       cursor: pointer;
     }
 
@@ -833,7 +463,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       padding: 12px 20px;
       color: #64748b;
       background: #f8fafc;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .table-wrapper {
@@ -843,9 +473,9 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
 
     table {
       width: 100%;
-      min-width: 1080px;
+      min-width: 720px;
       border-collapse: collapse;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     th {
@@ -868,28 +498,11 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       background: #fafcfd;
     }
 
-    .booking-code-cell {
-      color: #287d72;
-      font-weight: 600;
-    }
-
-    .slot-code {
-      display: inline-block;
-      padding: 5px 8px;
-      background: #f1f5f9;
-      border-radius: 5px;
-      font-weight: 600;
-    }
-
-    .fee-cell {
-      font-weight: 600;
-    }
-
     .status-badge {
       display: inline-block;
       padding: 6px 9px;
       border-radius: 5px;
-      font-size: 11px;
+      font-size: 13px;
       font-weight: 600;
       background: #f1f5f9;
       color: #64748b;
@@ -937,9 +550,9 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       border-radius: 6px;
       padding: 8px 10px;
       background: #f0fdf9;
-      color: #287d72;
+      color: var(--brand);
       cursor: pointer;
-      font-size: 11px;
+      font-size: 13px;
       font-weight: 600;
     }
 
@@ -954,7 +567,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       justify-content: center;
       gap: 12px;
       padding: 45px 20px;
-      color: #94a3b8;
+      color: #64748b;
       text-align: center;
       white-space: normal;
     }
@@ -963,15 +576,9 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       font-size: 42px;
     }
 
-    .empty-state h3 {
-      color: #475569;
-      margin: 0;
-      font-size: 16px;
-    }
-
     .empty-state p {
       margin: 0 0 8px;
-      font-size: 13px;
+      font-size: 14px;
     }
 
     .table-footer {
@@ -981,7 +588,7 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
       flex-wrap: wrap;
       gap: 16px;
       padding: 16px 20px;
-      font-size: 12px;
+      font-size: 14px;
       color: #64748b;
     }
 
@@ -994,33 +601,19 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
     .pagination button {
       display: grid;
       place-items: center;
-      width: 32px;
-      height: 32px;
+      width: 40px;
+      height: 40px;
       border: 1px solid #e2e8f0;
       border-radius: 5px;
       background: white;
       color: #475569;
       cursor: pointer;
-      font-size: 12px;
-    }
-
-    .history-note {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      color: #94a3b8;
-      font-size: 12px;
-      line-height: 1.6;
-      margin-top: 18px;
-    }
-
-    @media (max-width: 1100px) {
-      .stats-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
+      font-size: 14px;
     }
 
     @media (max-width: 600px) {
+      .history-tabs { justify-content: space-between; padding: 0 8px; gap: 2px; }
+      .history-tabs button { padding: 0 2px; font-size: 13px; gap: 4px; }
 
       .history-page {
         padding: 22px 16px;
@@ -1030,40 +623,37 @@ type HistoryTab = 'ALL' | 'ACTIVE' | 'FINISHED';
         font-size: 21px;
       }
 
-      .stats-grid {
-        gap: 10px;
-      }
-
-      .stat-card {
-        padding: 14px;
-        gap: 10px;
-      }
-
-      .stat-icon {
-        width: 35px;
-        height: 35px;
-        font-size: 16px;
-      }
-
-      .stat-card strong {
-        font-size: 21px;
-      }
-
-      .refresh-button {
-        margin-left: 0;
-      }
-
       .toolbar {
         align-items: stretch;
       }
 
-      .search-box,
-      .filter-select {
+      .search-box {
         width: 100%;
       }
 
     }
 
+    h1 { margin: 0; }
+    .error-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .history-tabs button { border-radius: 0 !important; min-height: 48px; }
+    .cell-code small { display: block; margin-top: 3px; color: #64748b; }
+    .detail-button { min-height: 40px; padding: 0 14px; }
+
+    /* Điện thoại: mỗi vé là một thẻ thay vì bảng phải kéo ngang */
+    @media (max-width: 1100px) {
+      table, tbody { display: block; min-width: 0; }
+      tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+      thead { display: none; }
+      tbody tr { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; padding: 16px; border-bottom: 8px solid #f5f8fa; }
+      td { padding: 0; border: 0; }
+      td[data-label] { grid-column: 1 / -1; display: flex; justify-content: space-between; }
+      td[data-label]::before { content: attr(data-label); color: #64748b; }
+      td[colspan] { grid-column: 1 / -1; }
+      .cell-code { order: -2; }
+      .cell-status { order: -1; }
+      .cell-action { grid-column: 1 / -1; }
+      .detail-button { width: 100%; justify-content: center; }
+    }
   `]
 })
 export class HistoryComponent implements OnInit {
@@ -1105,17 +695,13 @@ export class HistoryComponent implements OnInit {
 
   readonly error = signal('');
 
-  readonly lastUpdated = signal<string | null>(null);
-
   readonly activeTab = signal<HistoryTab>('ALL');
 
   readonly searchText = signal('');
 
-  readonly selectedStatus = signal('');
-
   readonly currentPage = signal(1);
 
-  readonly pageSize = signal(5);
+  readonly pageSize = signal(10);
 
   // ==========================
   // STATISTICS
@@ -1125,28 +711,6 @@ export class HistoryComponent implements OnInit {
 
     this.history().filter(
       item => this.isActiveBooking(item)
-    ).length
-
-  );
-
-  readonly completedCount = computed(() =>
-
-    this.history().filter(
-      item => item.session_status === 'EXITED'
-    ).length
-
-  );
-
-  readonly closedCount = computed(() =>
-
-    this.history().filter(item =>
-
-      item.status === 'CANCELLED' ||
-
-      item.status === 'EXPIRED' ||
-
-      item.session_status === 'CANCELLED'
-
     ).length
 
   );
@@ -1161,8 +725,6 @@ export class HistoryComponent implements OnInit {
       this.searchText().trim().toLowerCase();
 
     const tab = this.activeTab();
-
-    const status = this.selectedStatus();
 
     return this.history()
       .filter(item => {
@@ -1182,12 +744,6 @@ export class HistoryComponent implements OnInit {
         }
 
         const displayStatus = this.getDisplayStatus(item);
-
-        if (status && displayStatus !== status) {
-
-          return false;
-
-        }
 
         const searchableText = [
 
@@ -1259,28 +815,6 @@ export class HistoryComponent implements OnInit {
     );
 
   });
-
-  readonly rangeStart = computed(() =>
-
-    this.filteredHistory().length === 0
-
-      ? 0
-
-      : (this.currentPage() - 1) * this.pageSize() + 1
-
-  );
-
-  readonly rangeEnd = computed(() =>
-
-    Math.min(
-
-      this.currentPage() * this.pageSize(),
-
-      this.filteredHistory().length
-
-    )
-
-  );
 
   // ==========================
   // INITIALIZATION
@@ -1408,12 +942,6 @@ export class HistoryComponent implements OnInit {
 
           this.historyLoaded.set(true);
 
-          this.lastUpdated.set(
-
-            new Date().toISOString()
-
-          );
-
           // Giữ trang hiện tại nếu còn hợp lệ.
 
           this.currentPage.update(page =>
@@ -1437,8 +965,6 @@ export class HistoryComponent implements OnInit {
             this.history.set([]);
 
             this.historyLoaded.set(false);
-
-            this.lastUpdated.set(null);
 
             this.currentPage.set(1);
 
@@ -1611,30 +1137,6 @@ export class HistoryComponent implements OnInit {
   }
 
   // ==========================
-  // REALTIME STATUS
-  // ==========================
-
-  get realtimeLabel(): string {
-
-    switch (this.websocketService.status()) {
-
-      case 'CONNECTED':
-        return 'Realtime đang hoạt động';
-
-      case 'CONNECTING':
-        return 'Đang kết nối';
-
-      case 'RECONNECTING':
-        return 'Đang kết nối lại';
-
-      default:
-        return 'Realtime chưa kết nối';
-
-    }
-
-  }
-
-  // ==========================
   // BOOKING BUSINESS LOGIC
   // ==========================
 
@@ -1720,16 +1222,6 @@ export class HistoryComponent implements OnInit {
 
     this.activeTab.set(tab);
 
-    this.selectedStatus.set('');
-
-    this.currentPage.set(1);
-
-  }
-
-  changeStatus(status: string): void {
-
-    this.selectedStatus.set(status);
-
     this.currentPage.set(1);
 
   }
@@ -1737,8 +1229,6 @@ export class HistoryComponent implements OnInit {
   clearFilters(): void {
 
     this.searchText.set('');
-
-    this.selectedStatus.set('');
 
     this.currentPage.set(1);
 
@@ -1771,16 +1261,6 @@ export class HistoryComponent implements OnInit {
       this.currentPage.set(nextPage);
 
     }
-
-  }
-
-  changePageSize(size: number): void {
-
-    if (![5, 10, 20].includes(size)) return;
-
-    this.pageSize.set(size);
-
-    this.currentPage.set(1);
 
   }
 
@@ -1845,7 +1325,7 @@ export class HistoryComponent implements OnInit {
   }
 
   formatDate(value?: string | null): string {
-    return formatVnDate(value, true);
+    return formatVnDate(value);
   }
 
   formatCurrency(value?: number | null): string {
@@ -1879,13 +1359,13 @@ export class HistoryComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      return 'Không thể kết nối Backend.';
+      return 'Không kết nối được máy chủ.';
 
     }
 
     if (httpErr?.name === 'TimeoutError') {
 
-      return 'Backend phản hồi quá thời gian chờ.';
+      return 'Máy chủ phản hồi quá lâu.';
 
     }
 

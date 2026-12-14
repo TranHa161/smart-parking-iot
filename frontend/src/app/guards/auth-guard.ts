@@ -88,4 +88,19 @@ export const staffGuard = roleGuard(
   'guard'
 );
 
+// Vận hành cổng và thu tiền: chỉ bảo vệ
+export const gateGuard = roleGuard('guard');
+
 export const customerGuard = roleGuard('user');
+
+// Trang chủ là công khai; bảo vệ và quản trị được đưa thẳng về trang làm việc.
+// Không gọi máy chủ ở đây: trang đích sẽ tự xác thực phiên.
+export const homeGuard: CanActivateFn = () => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+
+  if (!auth.getToken()) return true;
+  if (auth.hasRole('admin')) return router.createUrlTree(['/admin/dashboard']);
+  if (auth.hasRole('guard')) return router.createUrlTree(['/admin/check-in']);
+  return true;
+};

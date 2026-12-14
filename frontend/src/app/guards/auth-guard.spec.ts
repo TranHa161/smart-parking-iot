@@ -10,7 +10,7 @@ import {
 import { firstValueFrom, isObservable, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
-import { authGuard } from './auth-guard';
+import { authGuard, gateGuard, homeGuard } from './auth-guard';
 import { AuthService, User } from '../services/auth.service';
 import { signal } from '@angular/core';
 
@@ -91,5 +91,35 @@ describe('authGuard', () => {
 
     expect(resolved).toBe(false);
     expect(mockAuth.connectionError()).toContain('Không kết nối được máy chủ');
+  });
+
+  it('keeps gate operations for guards and sends admins to their dashboard', async () => {
+    const run = async (role: 'admin' | 'guard') => {
+      mockAuth.getToken.mockReturnValue('token-123');
+      mockAuth.verifySession.mockReturnValue(of({ role, is_active: true } as User));
+      const result = TestBed.runInInjectionContext(() => gateGuard(
+        {} as ActivatedRouteSnapshot,
+        { url: '/admin/check-in' } as RouterStateSnapshot
+      ));
+      return isObservable(result) ? firstValueFrom(result) : result;
+    };
+    expect(await run('guard')).toBe(true);
+    expect(router.serializeUrl(await run('admin') as UrlTree)).toBe('/admin/dashboard');
+  });
+
+  it('sends staff from the public home page to their workspace and leaves everyone else there', () => {
+    Object.assign(mockAuth, { hasRole: vi.fn() });
+    const hasRole = (mockAuth as unknown as { hasRole: ReturnType<typeof vi.fn> }).hasRole;
+    const visit = (token: string | null, role?: string) => {
+      mockAuth.getToken.mockReturnValue(token);
+      hasRole.mockImplementation((r: string) => r === role);
+      const result = TestBed.runInInjectionContext(() =>
+        homeGuard({} as ActivatedRouteSnapshot, { url: '/home' } as RouterStateSnapshot));
+      return result instanceof UrlTree ? router.serializeUrl(result) : result;
+    };
+    expect(visit('t', 'admin')).toBe('/admin/dashboard');
+    expect(visit('t', 'guard')).toBe('/admin/check-in');
+    expect(visit('t', 'user')).toBe(true);
+    expect(visit(null, 'admin')).toBe(true);
   });
 });

@@ -2,61 +2,59 @@ import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { InputTextModule } from 'primeng/inputtext';
-import { PasswordModule } from 'primeng/password';
-import { ButtonModule } from 'primeng/button';
 import { AuthService } from '../../services/auth.service';
 
 @Component({
   selector: 'app-register',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, InputTextModule, PasswordModule, ButtonModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <div class="auth-wrap">
       <aside class="auth-art">
         <a class="brand" routerLink="/home"><span class="brand-mark"><i class="pi pi-car"></i></span> ParkSmart</a>
         <div class="art-copy">
-          <div class="eyebrow">BẮT ĐẦU NGAY HÔM NAY</div>
           <h1>Một chỗ đỗ.<br>Một hành trình nhẹ nhàng.</h1>
-          <p>Tạo tài khoản để đặt chỗ trước, xem lại lịch sử và check-in thuận tiện hơn.</p>
-          <div class="art-features"><span class="art-pill"><i class="pi pi-check-circle"></i> Đặt chỗ tiện lợi</span><span class="art-pill"><i class="pi pi-clock"></i> Tiết kiệm thời gian</span></div>
+          <p>Tạo tài khoản để giữ chỗ trước khi đến.</p>
+          
         </div>
         <small>Giải pháp bãi đỗ xe thông minh</small>
       </aside>
       <main class="auth-side">
         <form class="auth-card" (ngSubmit)="submit()">
-          <div class="eyebrow">TẠO TÀI KHOẢN</div>
           <h1 style="font-size:32px">Đăng ký</h1>
-          <p class="lead">Điền thông tin để bắt đầu sử dụng ParkSmart.</p>
           <div class="form-field">
             <label for="name">Họ và tên</label>
-            <input pInputText id="name" name="name" [(ngModel)]="name" placeholder="Nhập họ và tên" autocomplete="name" required>
+            <input class="app-input" id="name" name="name" [(ngModel)]="name" placeholder="Nhập họ và tên" autocomplete="name" required>
           </div>
           <div class="form-field">
             <label for="email">Email</label>
-            <input pInputText id="email" name="email" type="email" [(ngModel)]="email" placeholder="ban@example.com" autocomplete="email" required>
+            <input class="app-input" id="email" name="email" type="email" [(ngModel)]="email" placeholder="ban@example.com" autocomplete="email" required>
           </div>
           <div class="form-field">
             <label for="phone">Số điện thoại</label>
-            <input pInputText id="phone" name="phone" [(ngModel)]="phone" placeholder="09xx xxx xxx" autocomplete="tel" required>
+            <input class="app-input" id="phone" name="phone" [(ngModel)]="phone" placeholder="09xx xxx xxx" autocomplete="tel" required>
           </div>
           <div class="form-field">
             <label for="password">Mật khẩu</label>
-            <p-password inputId="password" name="password" [(ngModel)]="password" [feedback]="true" [toggleMask]="true" placeholder="Ít nhất 6 ký tự" autocomplete="new-password" />
+            <div class="password-field">
+              <input class="app-input" [type]="showPassword ? 'text' : 'password'" id="password" name="password" [(ngModel)]="password" placeholder="Ít nhất 6 ký tự" autocomplete="new-password" required>
+              <button type="button" [attr.aria-label]="showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'" (click)="showPassword = !showPassword">
+                <i class="pi" [class.pi-eye]="!showPassword" [class.pi-eye-slash]="showPassword"></i>
+              </button>
+            </div>
           </div>
           <div class="form-field">
             <label for="confirmPassword">Xác nhận mật khẩu</label>
-            <p-password inputId="confirmPassword" name="confirmPassword" [(ngModel)]="confirmPassword" [feedback]="false" [toggleMask]="true" placeholder="Nhập lại mật khẩu" autocomplete="new-password" />
+            <div class="password-field">
+              <input class="app-input" [type]="showPassword ? 'text' : 'password'" id="confirmPassword" name="confirmPassword" [(ngModel)]="confirmPassword" placeholder="Nhập lại mật khẩu" autocomplete="new-password" required>
+              <button type="button" [attr.aria-label]="showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'" (click)="showPassword = !showPassword">
+                <i class="pi" [class.pi-eye]="!showPassword" [class.pi-eye-slash]="showPassword"></i>
+              </button>
+            </div>
           </div>
-          <p-button
-            type="submit"
-            label="Tạo tài khoản"
-            icon="pi pi-user-plus"
-            iconPos="right"
-            styleClass="full-button"
-            [loading]="loading"
-            [disabled]="loading || !name.trim() || !email.trim() || !phone.trim() || password.length < 6 || !confirmPassword"
-          ></p-button>
+          <button type="submit" class="app-button full-button" [disabled]="loading || !name.trim() || !email.trim() || !phone.trim() || password.length < 6 || !confirmPassword">
+            Tạo tài khoản <i [class]="loading ? 'pi pi-spinner pi-spin' : 'pi pi-user-plus'"></i>
+          </button>
           <p class="error-text" *ngIf="error" role="alert">{{ error }}</p>
           <p class="auth-bottom">Đã có tài khoản? <a routerLink="/login" [queryParams]="returnUrl ? { returnUrl } : {}"><b>Đăng nhập</b></a></p>
         </form>
@@ -72,6 +70,7 @@ export class RegisterComponent {
   confirmPassword = '';
   error = '';
   loading = false;
+  showPassword = false;
   returnUrl = '';
 
   constructor(
@@ -130,7 +129,7 @@ export class RegisterComponent {
         this.loading = false;
         const httpErr = err as { status?: number; error?: { detail?: unknown } };
         if (httpErr?.status === 0) {
-          this.error = 'Không thể kết nối đến máy chủ.';
+          this.error = 'Không kết nối được máy chủ.';
           return;
         }
         const detail = httpErr?.error?.detail;

@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import require_admin, require_staff
-from app.models.models import Slot, SlotStatus, User
+from app.models.models import Booking, BookingStatus, Slot, SlotStatus, User
 from app.schemas.schemas import SlotCreate, SlotResponse
 from app.services.parking_state import dispatch, state_transaction, sync_slot
 
@@ -17,6 +17,11 @@ router = APIRouter(prefix="/slots", tags=["Slots - Vị trí đỗ xe"])
 async def get_all_slots(db: AsyncSession = Depends(get_db)):
     """Chỉ đọc danh sách slot, không mở transaction ghi hay khóa parking_control (N3)."""
     slots = (await db.scalars(select(Slot).order_by(Slot.hw_index.asc(), Slot.id.asc()))).all()
+    holds = dict((await db.execute(
+        select(Booking.slot_id, Booking.expires_at).where(Booking.status == BookingStatus.PENDING)
+    )).all())
+    for slot in slots:
+        slot.reserved_until = holds.get(slot.id)
     return slots
 
 

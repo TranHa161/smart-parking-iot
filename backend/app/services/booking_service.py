@@ -280,6 +280,15 @@ async def pending_booking_slot(db, qr_code_token: str):
     return booking, slot
 
 
+async def check_booking_qr(db, qr_code_token: str) -> dict:
+    """Chỉ đọc: báo cho bảo vệ biết QR còn dùng được không trước khi quẹt thẻ."""
+    booking, slot = await pending_booking_slot(db, qr_code_token.strip())
+    if booking.expires_at <= utc_now():
+        raise HTTPException(410, "Mã QR đã hết hạn")
+    return {"booking_id": booking.id, "slot_id": slot.id, "slot_code": slot.code,
+            "expires_at": booking.expires_at}
+
+
 async def verify_booking_and_assign_rfid(qr_code_token: str, rfid_card_uid: str, actor_id: int | None = None):
     events = []
     error = None

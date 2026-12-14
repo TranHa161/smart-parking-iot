@@ -1,26 +1,31 @@
 import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { Subject, debounceTime, finalize, timeout } from 'rxjs';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { ConfirmationService } from 'primeng/api';
+import { Subject, Subscription, auditTime, debounceTime, filter, finalize, merge, timeout } from 'rxjs';
+import { ConfirmService } from '../../../shared/confirm.service';
 
 import { BookingService } from '../../../services/booking.service';
+import { WebsocketService } from '../../../services/websocket.service';
 import {
   AdminBookingItem,
   BookingStatus
 } from '../../../models/parking.models';
 import { formatVnDate } from '../../../shared/date.util';
 
+// Đặt mới, hủy, hết giờ, quẹt thẻ: đều làm danh sách thay đổi
+const REFRESH_EVENTS = new Set([
+  'SLOT_UPDATED', 'BOOKING_VERIFIED', 'BOOKING_EXPIRED', 'BOOKING_CANCELLED',
+  'ENTRY_EXPIRED', 'GATE_EVENT', 'PAYMENT_REQUIRED', 'PAYMENT_CONFIRMED', 'VEHICLE_EXITED'
+]);
+
 @Component({
   selector: 'app-admin-bookings',
   standalone: true,
-  imports: [FormsModule, ConfirmDialogModule],
-  providers: [ConfirmationService],
+  imports: [FormsModule],
   template: `
     <div class="bookings-page">
       <div class="page-header">
-        <h1>Quản lý đặt chỗ</h1>
+        <h1>Đặt chỗ</h1>
         <button
           type="button"
           class="filter-button"
@@ -37,7 +42,7 @@ import { formatVnDate } from '../../../shared/date.util';
           class="search-input"
           type="text"
           aria-label="Tìm kiếm đặt chỗ"
-          placeholder="Tìm SĐT, biển số, mã slot, tên khách..."
+          placeholder="Tìm tên, SĐT, biển số, vị trí..."
           [(ngModel)]="searchText"
           (ngModelChange)="onSearchChange()"
         />
@@ -86,11 +91,11 @@ import { formatVnDate } from '../../../shared/date.util';
           (ngModelChange)="onFilterChange()"
         >
           <option value="">Tất cả trạng thái</option>
-          <option value="PENDING">Đang giữ chỗ (PENDING)</option>
-          <option value="VERIFIED">Đã cấp thẻ (VERIFIED)</option>
-          <option value="CHECKED_IN">Đã vào bãi (CHECKED_IN)</option>
-          <option value="EXPIRED">Hết hạn (EXPIRED)</option>
-          <option value="CANCELLED">Đã hủy (CANCELLED)</option>
+          <option value="PENDING">Đang giữ chỗ</option>
+          <option value="VERIFIED">Đã cấp thẻ</option>
+          <option value="CHECKED_IN">Đã vào bãi</option>
+          <option value="EXPIRED">Hết hạn</option>
+          <option value="CANCELLED">Đã hủy</option>
         </select>
       </div>
 
@@ -118,18 +123,18 @@ import { formatVnDate } from '../../../shared/date.util';
         </p>
       }
 
-      <h2>Danh sách đặt chỗ</h2>
+      
 
       <div class="table-wrapper">
-        <table>
+        <table class="stack-table stack-wide">
           <thead>
             <tr>
               <th>Mã</th>
-              <th>Khách hàng / SĐT</th>
-              <th>Slot</th>
+              <th>Khách hàng</th>
+              <th>Vị trí</th>
               <th>Biển số</th>
               <th>Tạo lúc</th>
-              <th>Hết hạn</th>
+              <th>Giữ đến</th>
               <th>Trạng thái</th>
               <th>Thao tác</th>
             </tr>
@@ -137,19 +142,22 @@ import { formatVnDate } from '../../../shared/date.util';
 
           <tbody>
             @for (booking of bookings(); track booking.id) {
-              <tr>
-                <td><strong>#{{ booking.id }}</strong></td>
-                <td>
+              <tr [class.new-row]="booking.id > newAfterId()">
+                <td data-label="Mã">
+                  <strong>#{{ booking.id }}</strong>
+                  @if (booking.id > newAfterId()) { <span class="new-tag">Mới</span> }
+                </td>
+                <td data-label="Khách hàng">
                   <div class="customer-cell">
                     <strong>{{ booking.user_name || 'Khách hàng' }}</strong>
                     <small>{{ booking.phone_number }}</small>
                   </div>
                 </td>
-                <td>{{ booking.slot_code || ('Slot #' + booking.slot_id) }}</td>
-                <td>{{ booking.license_plate || '—' }}</td>
-                <td>{{ formatDate(booking.created_at) }}</td>
-                <td>{{ formatDate(booking.expires_at) }}</td>
-                <td>
+                <td data-label="Vị trí">{{ booking.slot_code || ('Chỗ #' + booking.slot_id) }}</td>
+                <td data-label="Biển số">{{ booking.license_plate || '—' }}</td>
+                <td data-label="Tạo lúc">{{ formatDate(booking.created_at) }}</td>
+                <td data-label="Giữ đến">{{ formatDate(booking.expires_at) }}</td>
+                <td data-label="Trạng thái">
                   <span
                     class="status"
                     [attr.data-status]="booking.status"
@@ -157,7 +165,7 @@ import { formatVnDate } from '../../../shared/date.util';
                     {{ getStatusLabel(booking.status) }}
                   </span>
                 </td>
-                <td>
+                <td data-label="Thao tác">
                   <div class="row-actions">
                     <button
                       type="button"
@@ -265,8 +273,8 @@ import { formatVnDate } from '../../../shared/date.util';
             </div>
 
             <div class="detail-row">
-              <span>Slot</span>
-              <strong>{{ booking.slot_code || ('Slot #' + booking.slot_id) }}</strong>
+              <span>Vị trí</span>
+              <strong>{{ booking.slot_code || ('Chỗ #' + booking.slot_id) }}</strong>
             </div>
 
             <div class="detail-row">
@@ -280,7 +288,7 @@ import { formatVnDate } from '../../../shared/date.util';
             </div>
 
             <div class="detail-row">
-              <span>Hạn giữ chỗ</span>
+              <span>Giữ đến</span>
               <strong>{{ formatDate(booking.expires_at) }}</strong>
             </div>
 
@@ -291,8 +299,8 @@ import { formatVnDate } from '../../../shared/date.util';
 
             @if (booking.session_status) {
               <div class="detail-row">
-                <span>Trạng thái phiên gửi</span>
-                <strong>{{ booking.session_status }}</strong>
+                <span>Lượt gửi xe</span>
+                <strong>{{ sessionLabels[booking.session_status] }}</strong>
               </div>
             }
 
@@ -306,7 +314,6 @@ import { formatVnDate } from '../../../shared/date.util';
         </div>
       }
 
-      <p-confirmdialog />
     </div>
   `,
   styles: [`
@@ -316,7 +323,6 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .bookings-page {
-      padding: 28px 24px 40px;
       color: #263445;
     }
 
@@ -350,12 +356,12 @@ import { formatVnDate } from '../../../shared/date.util';
     .search-input {
       flex: 1;
       min-width: 120px;
-      height: 43px;
+      height: 44px;
       padding: 0 12px;
       border: 1px solid #d8dde2;
       border-radius: 6px;
       outline: none;
-      font-size: 12px;
+      font-size: 14px;
       background: #fff;
     }
 
@@ -369,13 +375,13 @@ import { formatVnDate } from '../../../shared/date.util';
 
     .filter-button,
     .status-filter {
-      height: 43px;
+      height: 44px;
       padding: 0 13px;
-      border: none;
+      border: 1px solid #d8dde2;
       border-radius: 6px;
-      background: #354555;
-      color: #fff;
-      font-size: 12px;
+      background: #fff;
+      color: #354555;
+      font-size: 14px;
       white-space: nowrap;
     }
 
@@ -411,7 +417,7 @@ import { formatVnDate } from '../../../shared/date.util';
       display: grid;
       gap: 6px;
       color: #596572;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .date-popover input {
@@ -429,14 +435,14 @@ import { formatVnDate } from '../../../shared/date.util';
       border-radius: 5px;
       background: white;
       color: #354555;
-      font-size: 12px;
+      font-size: 14px;
       cursor: pointer;
     }
 
     .feedback {
       padding: 12px 14px;
       border-radius: 6px;
-      font-size: 13px;
+      font-size: 14px;
       margin: 0 0 16px;
     }
 
@@ -466,7 +472,7 @@ import { formatVnDate } from '../../../shared/date.util';
       min-width: 780px;
       border-collapse: collapse;
       background: white;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     th {
@@ -493,14 +499,14 @@ import { formatVnDate } from '../../../shared/date.util';
 
     .customer-cell small {
       color: #64748b;
-      font-size: 11px;
+      font-size: 13px;
     }
 
     .status {
       display: inline-block;
       padding: 4px 10px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: 13px;
       font-weight: 600;
       background: #f1f5f9;
       color: #475569;
@@ -537,7 +543,7 @@ import { formatVnDate } from '../../../shared/date.util';
       border: none;
       background: transparent;
       color: #2563eb;
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
       padding: 0;
@@ -555,7 +561,7 @@ import { formatVnDate } from '../../../shared/date.util';
     .empty-message {
       padding: 30px;
       text-align: center;
-      color: #89929b;
+      color: #64748b;
     }
 
     .pagination {
@@ -564,7 +570,7 @@ import { formatVnDate } from '../../../shared/date.util';
       align-items: center;
       margin-top: 16px;
       color: #64748b;
-      font-size: 12px;
+      font-size: 14px;
       flex-wrap: wrap;
       gap: 10px;
     }
@@ -587,7 +593,7 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     .page-controls button.current {
-      background: #354555;
+      background: var(--brand);
       color: white;
     }
 
@@ -639,11 +645,11 @@ import { formatVnDate } from '../../../shared/date.util';
       gap: 15px;
       padding: 12px 0;
       border-bottom: 1px solid #edf0f2;
-      font-size: 12px;
+      font-size: 14px;
     }
 
     .detail-row span {
-      color: #89929b;
+      color: #64748b;
     }
 
     .detail-row strong {
@@ -651,9 +657,6 @@ import { formatVnDate } from '../../../shared/date.util';
     }
 
     @media (max-width: 760px) {
-      .bookings-page {
-        padding: 20px 14px;
-      }
 
       .toolbar {
         align-items: stretch;
@@ -671,17 +674,38 @@ import { formatVnDate } from '../../../shared/date.util';
         right: auto;
       }
     }
+
+    .new-row { background: var(--brand-soft); }
+    .new-tag { margin-left: 6px; padding: 2px 8px; border-radius: 10px; background: var(--brand); color: #fff; font-size: 12px; }
+    h1 { margin: 0; font-size: 24px; }
+    .filter-button, .status-filter, .search-input { min-height: 44px; }
+    .action-link { min-height: 36px; }
+    .page-controls button { width: 36px; height: 36px; }
   `]
 })
 export class BookingsComponent implements OnInit {
+
+  readonly sessionLabels: Record<string, string> = {
+    AUTHORIZED: 'Chờ xe vào',
+    PARKING: 'Đang gửi xe',
+    PAYMENT_PENDING: 'Chờ thu phí',
+    PAID: 'Đã thanh toán',
+    EXITED: 'Đã ra bãi',
+    CANCELLED: 'Đã hủy'
+  };
   private readonly destroyRef = inject(DestroyRef);
   private readonly bookingService = inject(BookingService);
-  private readonly confirmationService = inject(ConfirmationService);
+  private readonly confirmationService = inject(ConfirmService);
+
+  private readonly websocketService = inject(WebsocketService);
 
   private readonly searchSubject = new Subject<void>();
+  private request?: Subscription;
 
   readonly bookings = signal<AdminBookingItem[]>([]);
   readonly total = signal(0);
+  /** Lượt đặt có id lớn hơn mốc này vừa xuất hiện khi trang đang mở */
+  readonly newAfterId = signal(Infinity);
   readonly loading = signal(false);
   readonly cancellingId = signal<number | null>(null);
   readonly errorMessage = signal('');
@@ -705,6 +729,13 @@ export class BookingsComponent implements OnInit {
         this.loadBookings();
       });
 
+    merge(
+      this.websocketService.messages$.pipe(filter(message => REFRESH_EVENTS.has(message.event))),
+      this.websocketService.reconnected$
+    )
+      .pipe(auditTime(500), takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.loadBookings(true));
+
     this.loadBookings();
   }
 
@@ -717,18 +748,20 @@ export class BookingsComponent implements OnInit {
     this.loadBookings();
   }
 
-  loadBookings(): void {
+  loadBookings(live = false): void {
+    this.request?.unsubscribe();
     if (this.fromDate && this.toDate && this.fromDate > this.toDate) {
       this.bookings.set([]);
       this.total.set(0);
       return;
     }
 
+    const latestId = Math.max(0, ...this.bookings().map(booking => booking.id));
     this.loading.set(true);
     this.errorMessage.set('');
     this.unavailableMessage.set('');
 
-    this.bookingService
+    this.request = this.bookingService
       .getAdminBookings({
         status: this.selectedStatus || undefined,
         from: this.fromDate || undefined,
@@ -746,6 +779,11 @@ export class BookingsComponent implements OnInit {
         next: response => {
           this.bookings.set(response.items ?? []);
           this.total.set(response.total ?? 0);
+          this.newAfterId.set(live && this.currentPage === 1 ? Math.min(latestId, this.newAfterId()) : Infinity);
+          const selected = this.selectedBooking();
+          if (selected) {
+            this.selectedBooking.set(response.items?.find(item => item.id === selected.id) ?? selected);
+          }
         },
         error: (err: unknown) => {
           const httpErr = err as { status?: number; error?: { detail?: unknown } };
@@ -813,9 +851,9 @@ export class BookingsComponent implements OnInit {
 
     this.confirmationService.confirm({
       header: 'Xác nhận hủy đặt chỗ',
-      message: `Bạn có chắc chắn muốn hủy vé đặt chỗ #${booking.id} (${booking.phone_number})? Slot đang giữ sẽ được giải phóng ngay.`,
-      icon: 'pi pi-exclamation-triangle',
+      message: `Bạn có chắc chắn muốn hủy vé đặt chỗ #${booking.id} (${booking.phone_number})? Chỗ đang giữ sẽ được giải phóng ngay.`,
       acceptLabel: 'Hủy đặt chỗ',
+      danger: true,
       rejectLabel: 'Đóng',
       accept: () => {
         this.executeCancelBooking(booking);
@@ -877,7 +915,7 @@ export class BookingsComponent implements OnInit {
       error?: { detail?: unknown };
     };
     if (httpErr?.status === 0) {
-      return 'Không thể kết nối Backend.';
+      return 'Không kết nối được máy chủ.';
     }
     if (httpErr?.status === 401) {
       return 'Phiên đăng nhập đã hết hạn.';
@@ -886,7 +924,7 @@ export class BookingsComponent implements OnInit {
       return 'Bạn không có quyền xem danh sách đặt chỗ.';
     }
     if (httpErr?.name === 'TimeoutError') {
-      return 'Backend phản hồi quá thời gian chờ.';
+      return 'Máy chủ phản hồi quá lâu.';
     }
     const detail = httpErr?.error?.detail;
     if (typeof detail === 'string') {

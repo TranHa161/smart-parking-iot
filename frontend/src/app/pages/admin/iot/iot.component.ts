@@ -16,14 +16,15 @@ import {
   Subject,
   auditTime,
   filter,
-  timeout
+  timeout,
+  interval,
+  exhaustMap
 } from 'rxjs';
 
 import {
   takeUntilDestroyed
 } from '@angular/core/rxjs-interop';
 
-import { AuthService } from '../../../services/auth.service';
 import { GateService } from '../../../services/gate.service';
 import { SlotService } from '../../../services/slot.service';
 import { ReportService } from '../../../services/report.service';
@@ -36,6 +37,7 @@ import {
 
 import {
   GatewayStatus,
+  MqttMessage,
   RfidCard,
   RfidCardStatus
 } from '../../../models/gate.models';
@@ -49,796 +51,248 @@ import {
   SlotUpdatedData
 } from '../../../models/websocket.models';
 
-import { formatVnDate } from '../../../shared/date.util';
+import { formatVnDate, parseApiDate, toVnDateKey } from '../../../shared/date.util';
+import { LotTabsComponent } from '../lot-tabs.component';
+import { toMqttRows } from './mqtt-message';
 
-interface ConnectionStatus {
+// Khớp với OCCUPIED_CM và FREE_CM trong firmware/stm32/Core/Inc/app_config.h
+const OCCUPIED_CM = 6;
+const FREE_CM = 8;
+const BAR_MAX_CM = 30;
+
+type LinkState = 'ok' | 'wait' | 'error';
+
+interface ChainNode {
   name: string;
-  online: boolean | null;
+  icon: string;
+  state: LinkState;
   detail: string;
 }
+
+type EventFilter = 'all' | 'in' | 'out' | 'denied' | 'manual';
+
+const EVENT_GROUPS: Record<Exclude<EventFilter, 'all'>, string[]> = {
+  in: ['CARD_ISSUED', 'WALK_IN_ISSUED', 'ENTRY'],
+  out: ['EXIT_REQUESTED', 'PAYMENT_CONFIRMED', 'VEHICLE_EXITED', 'EXIT_REOPEN'],
+  denied: ['DENIED'],
+  manual: ['BARRIER_OVERRIDE']
+};
 
 @Component({
   selector: 'app-admin-iot',
   standalone: true,
+  imports: [LotTabsComponent],
 
   template: `
     <div class="iot-page">
 
-      <!-- HEADER -->
-
       <div class="page-header">
-        <div>
-          <h1>Giám sát thiết bị IoT</h1>
-          <p class="subtitle">
-            Theo dõi kết nối, cảm biến và hoạt động RFID
-          </p>
-        </div>
-
-        <button
-          type="button"
-          class="refresh-button"
-          [disabled]="loading()"
-          (click)="loadData()"
-        >
-          <i
-            class="pi pi-refresh"
-            [class.pi-spin]="loading()"
-          ></i>
-
-          {{ loading() ? 'Đang đồng bộ...' : 'Làm mới' }}
+        <h1>Bãi xe & thiết bị</h1>
+        <button type="button" class="app-button outlined" [disabled]="loading()" (click)="loadData()">
+          <i class="pi pi-refresh" [class.pi-spin]="loading()"></i> Làm mới
         </button>
       </div>
 
-      <!-- REALTIME INFORMATION -->
-
-      <div class="realtime-information">
-
-        <span
-          class="status-dot"
-          [class.online]="
-            websocketService.status() === 'CONNECTED'
-          "
-        ></span>
-
-        <strong>{{ realtimeLabel }}</strong>
-
-        @if (lastUpdated()) {
-          <span>
-            HTTP: {{ formatDate(lastUpdated()) }}
-          </span>
-        }
-
-        @if (lastRealtimeUpdate()) {
-          <span>
-            Realtime: {{ formatDate(lastRealtimeUpdate()) }}
-          </span>
-        }
-
-      </div>
-
-      @if (websocketService.status() !== 'CONNECTED') {
-
-        <div class="information-box">
-          <i class="pi pi-info-circle"></i>
-
-          Realtime chưa kết nối.
-          Dữ liệu có thể chưa được cập nhật.
-        </div>
-
-      }
+      <app-lot-tabs />
 
       @if (errorMessage()) {
-
-        <div class="error-box">
-          {{ errorMessage() }}
-        </div>
-
+        <div class="error-box" role="alert">{{ errorMessage() }}</div>
       }
 
-      <!-- CONNECTION STATUS -->
-
-      <div class="connection-grid">
-
-        @for (item of connections(); track item.name) {
-
-          <div class="connection-card">
-
-            <span>{{ item.name }}</span>
-
-            <div class="connection-status">
-
-              <span
-                class="status-dot"
-                [class.online]="item.online === true"
-                [class.offline]="item.online === false"
-              ></span>
-
-              <strong
-                [class.offline-text]="item.online === false"
-              >
-                {{
-                  item.online === null
-                    ? 'Chưa xác định'
-                    : item.online
-                      ? 'Online'
-                      : 'Offline'
-                }}
-              </strong>
-
-            </div>
-
-            <small>{{ item.detail }}</small>
-
-          </div>
-
-        }
-
-      </div>
-
-      <!-- SLOT STATISTICS -->
-
-      <div class="statistics-grid">
-
-        <div class="stat-card">
-          <span>Tổng số slot</span>
-          <strong>{{ slotsLoaded() ? slots().length : '—' }}</strong>
-        </div>
-
-        <div class="stat-card">
-          <span>Còn trống</span>
-          <strong class="green">
-            {{ slotsLoaded() ? availableCount() : '—' }}
-          </strong>
-        </div>
-
-        <div class="stat-card">
-          <span>Đã đặt trước</span>
-          <strong class="orange">
-            {{ slotsLoaded() ? reservedCount() : '—' }}
-          </strong>
-        </div>
-
-        <div class="stat-card">
-          <span>Có xe</span>
-          <strong class="red">
-            {{ slotsLoaded() ? occupiedCount() : '—' }}
-          </strong>
-        </div>
-
-      </div>
-
-      <div class="monitor-grid">
-
-        <!-- SENSOR MONITORING -->
-
-        <section class="monitor-section">
-
-          <h2>
-            <i class="pi pi-microchip"></i>
-            Giám sát cảm biến
-          </h2>
-
-          <div class="table-wrapper">
-
-            <table>
-
-              <thead>
-                <tr>
-                  <th>Slot</th>
-                  <th>Sensor ID</th>
-                  <th>Khoảng cách</th>
-                  <th>Trạng thái</th>
-                  <th>Cập nhật từ API</th>
-                </tr>
-              </thead>
-
-              <tbody>
-
-                @for (slot of slots(); track slot.id) {
-
-                  <tr>
-
-                    <td>
-                      <strong>{{ slot.code }}</strong>
-                    </td>
-
-                    <td>
-                      {{ slot.sensor_id || 'Chưa gán' }}
-                    </td>
-
-                    <td>
-                      @if (slot.distance_measured === false) {
-                        <span>—</span>
-                        <small class="distance-note">chưa có số đo</small>
-                      } @else {
-                        {{ formatDistance(slot.distance_cm) }}
-                      }
-                    </td>
-
-                    <td>
-
-                      <span
-                        class="status-badge"
-                        [class.available]="
-                          slot.status === 'AVAILABLE'
-                        "
-                        [class.reserved]="
-                          slot.status === 'RESERVED'
-                        "
-                        [class.occupied]="
-                          slot.status === 'OCCUPIED'
-                        "
-                      >
-                        {{ getSlotStatusLabel(slot.status) }}
-                      </span>
-
-                    </td>
-
-                    <td>
-                      {{ formatDate(slot.updated_at) }}
-                    </td>
-
-                  </tr>
-
-                } @empty {
-
-                  <tr>
-                    <td colspan="5" class="empty-state">
-                      {{
-                        loading()
-                          ? 'Đang tải cảm biến...'
-                          : slotsLoaded()
-                            ? 'Chưa có slot'
-                            : 'Chưa lấy được dữ liệu slot'
-                      }}
-                    </td>
-                  </tr>
-
-                }
-
-              </tbody>
-
-            </table>
-
-          </div>
-
-        </section>
-
-        <!-- RFID MONITORING -->
-
-        <section class="monitor-section">
-
-          <h2>
-            <i class="pi pi-id-card"></i>
-            Quản lý trạng thái RFID
-          </h2>
-
-          <div class="table-wrapper">
-
-            <table>
-
-              <thead>
-                <tr>
-                  <th>UID</th>
-                  <th>Loại thẻ</th>
-                  <th>Trạng thái</th>
-                </tr>
-              </thead>
-
-              <tbody>
-
-                @for (card of cards(); track card.id) {
-
-                  <tr>
-
-                    <td>
-                      <strong>{{ card.card_uid }}</strong>
-                    </td>
-
-                    <td>
-                      {{
-                        card.is_temporary
-                          ? 'Tạm thời'
-                          : 'Thông thường'
-                      }}
-                    </td>
-
-                    <td>
-
-                      <span
-                        class="status-badge"
-                        [class.available]="
-                          card.status === 'ACTIVE'
-                        "
-                        [class.reserved]="
-                          card.status === 'ASSIGNED'
-                        "
-                        [class.occupied]="
-                          card.status === 'BLOCKED'
-                        "
-                        [class.in-use]="
-                          card.status === 'IN_USE'
-                        "
-                      >
-                        {{ getCardStatusLabel(card.status) }}
-                      </span>
-
-                    </td>
-
-                  </tr>
-
-                } @empty {
-
-                  <tr>
-                    <td colspan="3" class="empty-state">
-                      {{
-                        loading()
-                          ? 'Đang tải RFID...'
-                          : cardsLoaded()
-                            ? 'Chưa có thẻ RFID'
-                            : 'Chưa lấy được dữ liệu RFID'
-                      }}
-                    </td>
-                  </tr>
-
-                }
-
-              </tbody>
-
-            </table>
-
-          </div>
-
-        </section>
-
-      </div>
-
-      <!-- DEVICE LIMITATIONS -->
-
-      <section class="monitor-section device-section">
-
-        <h2>Trạng thái phần cứng</h2>
-
-        <div class="table-wrapper">
-
-          <table>
-
-            <thead>
-              <tr>
-                <th>Thiết bị</th>
-                <th>Thông tin giám sát</th>
-              </tr>
-            </thead>
-
-            <tbody>
-
-              <tr>
-                <td>Servo / Barrier</td>
-                <td>Chưa có trạng thái vật lý riêng</td>
-              </tr>
-
-              <tr>
-                <td>Đầu đọc RFID</td>
-                <td>Chưa có trạng thái kết nối riêng</td>
-              </tr>
-
-              <tr>
-                <td>Bảng LED</td>
-                <td>Chưa có trạng thái kết nối riêng</td>
-              </tr>
-
-              <tr>
-                <td>Wi-Fi</td>
-                <td>Chưa có dữ liệu trạng thái riêng</td>
-              </tr>
-
-            </tbody>
-
-          </table>
-
-        </div>
-
+      <!-- Đường truyền: đứt ở đâu đỏ ở đó -->
+      <section class="panel">
+        <h2>Đường truyền <small>{{ lastSeenText() }}</small></h2>
+        <ol class="chain">
+          @for (node of chain(); track node.name) {
+            <li [attr.data-state]="node.state">
+              <span class="node"><i [class]="'pi ' + node.icon"></i></span>
+              <strong>{{ node.name }}</strong>
+              <small>{{ node.detail }}</small>
+            </li>
+          }
+        </ol>
       </section>
 
-      <!-- ADMIN EVENT HISTORY -->
-
-      @if (isAdmin) {
-
-        <section class="monitor-section event-section">
-
-          <h2>
-            <i class="pi pi-history"></i>
-            Nhật ký hoạt động gần đây
-          </h2>
-
-          <div class="table-wrapper">
-
-            <table>
-
-              <thead>
-                <tr>
-                  <th>Thời gian</th>
-                  <th>Sự kiện</th>
-                  <th>Nguồn</th>
-                  <th>Cổng</th>
-                  <th>RFID</th>
-                  <th>Người thực hiện</th>
-                  <th>Chi tiết</th>
-                </tr>
-              </thead>
-
-              <tbody>
-
-                @for (event of events(); track event.id) {
-
-                  <tr>
-
-                    <td>
-                      {{ formatDate(event.created_at) }}
-                    </td>
-
-                    <td>
-
-                      <span
-                        [class.red]="
-                          event.event_type === 'DENIED'
-                        "
-                      >
-                        {{ getEventLabel(event.event_type) }}
-                      </span>
-
-                    </td>
-
-                    <td>{{ event.source }}</td>
-
-                    <td>{{ event.gate || '—' }}</td>
-
-                    <td>{{ event.card_uid || '—' }}</td>
-
-                    <td>{{ event.actor_name || '—' }}</td>
-
-                    <td class="event-detail">
-                      {{ event.detail || '—' }}
-                    </td>
-
-                  </tr>
-
-                } @empty {
-
-                  <tr>
-                    <td colspan="7" class="empty-state">
-                      {{
-                        loading()
-                          ? 'Đang tải nhật ký...'
-                          : eventsLoaded()
-                            ? 'Chưa có sự kiện'
-                            : 'Chưa lấy được nhật ký'
-                      }}
-                    </td>
-                  </tr>
-
+      <!-- Cảm biến -->
+      <section class="panel">
+        <h2>Cảm biến</h2>
+        <div class="sensors">
+          @for (slot of slots(); track slot.id) {
+            <article class="sensor" [attr.data-status]="slot.status">
+              <header>
+                <strong>{{ slot.code }}</strong>
+                <span class="badge">{{ getSlotStatusLabel(slot.status) }}</span>
+              </header>
+              @if (hasDistance(slot)) {
+                <p class="distance">{{ formatDistance(slot.distance_cm) }}</p>
+              } @else {
+                <p class="distance none">Chưa có số đo</p>
+              }
+              <div class="bar" [class.empty]="!hasDistance(slot)" aria-hidden="true">
+                @if (hasDistance(slot)) {
+                  <i [style.left.%]="barPosition(slot.distance_cm)"></i>
                 }
+              </div>
+            </article>
+          } @empty {
+            <p class="empty">{{ loading() ? 'Đang tải...' : slotsLoaded() ? 'Chưa có chỗ đỗ' : 'Chưa lấy được dữ liệu chỗ' }}</p>
+          }
+        </div>
+        <p class="legend">
+          <span><b class="zone occupied"></b>Có xe (≤ ${OCCUPIED_CM} cm)</span>
+          <span><b class="zone between"></b>Giữ nguyên trạng thái</span>
+          <span><b class="zone free"></b>Trống (≥ ${FREE_CM} cm)</span>
+        </p>
+      </section>
 
-              </tbody>
-
-            </table>
-
+      <!-- Nhật ký -->
+      <section class="panel">
+        <div class="log-header">
+          <h2>Nhật ký</h2>
+          <div class="segmented" role="group" aria-label="Loại nhật ký">
+            <button type="button" [attr.aria-pressed]="logTab() === 'gate'" (click)="logTab.set('gate')">Cổng</button>
+            <button type="button" [attr.aria-pressed]="logTab() === 'mqtt'" (click)="openMqtt()">MQTT</button>
           </div>
+        </div>
 
-        </section>
+        @if (logTab() === 'gate') {
+          <div class="chips" role="group" aria-label="Lọc nhật ký cổng">
+            @for (item of eventFilters; track item.value) {
+              <button type="button" [attr.aria-pressed]="eventFilter() === item.value" (click)="eventFilter.set(item.value)">
+                {{ item.label }}
+              </button>
+            }
+          </div>
+          <ul class="timeline">
+            @for (event of filteredEvents(); track event.id) {
+              <li [attr.data-tone]="getEventTone(event.event_type)">
+                <time>{{ formatTime(event.created_at) }}</time>
+                <div>
+                  <strong>{{ getEventLabel(event.event_type) }}</strong>
+                  <p>{{ describeEvent(event) }}</p>
+                </div>
+              </li>
+            } @empty {
+              <li class="empty">{{ loading() ? 'Đang tải...' : eventsLoaded() ? 'Chưa có sự kiện' : 'Chưa lấy được nhật ký' }}</li>
+            }
+          </ul>
+        } @else {
+          <div class="chips">
+            <button type="button" [attr.aria-pressed]="mqttPaused()" (click)="mqttPaused.set(!mqttPaused())">
+              <i class="pi" [class.pi-pause]="!mqttPaused()" [class.pi-play]="mqttPaused()"></i>
+              {{ mqttPaused() ? 'Tiếp tục' : 'Tạm dừng' }}
+            </button>
+            <span class="muted">{{ mqttPaused() ? 'Đang tạm dừng' : 'Tự cập nhật mỗi 3 giây' }}</span>
+          </div>
+          @if (mqttError()) {
+            <p class="error-box" role="alert">{{ mqttError() }}</p>
+          }
+          <ul class="timeline mqtt">
+            @for (row of mqttRows(); track row.id) {
+              <li [attr.data-tone]="row.direction === 'UP' ? 'in' : 'out'">
+                <time>{{ formatTime(row.time) }}</time>
+                <div>
+                  <strong>{{ row.text }}</strong>
+                  @if (row.repeat > 1) { <span class="repeat">×{{ row.repeat }}</span> }
+                  <p>
+                    {{ row.direction === 'UP' ? 'Mạch → Máy chủ' : 'Máy chủ → Mạch' }}{{ row.source === 'USB' ? ' (USB)' : '' }}
+                    · <code>{{ row.topic }}</code> <code>{{ row.payload }}</code>
+                  </p>
+                </div>
+              </li>
+            } @empty {
+              <li class="empty">{{ mqttLoaded() ? 'Chưa có bản tin nào từ lúc máy chủ khởi động' : mqttError() ? 'Chưa lấy được bản tin' : 'Đang tải...' }}</li>
+            }
+          </ul>
+        }
+      </section>
 
-      }
+      <details class="panel">
+        <summary>Thẻ RFID ({{ cards().length }})</summary>
+        <div class="cards">
+          @for (card of cards(); track card.id) {
+            <span [attr.data-card]="card.status"><code>{{ card.card_uid }}</code> {{ getCardStatusLabel(card.status) }}</span>
+          } @empty {
+            <p class="empty">{{ cardsLoaded() ? 'Chưa có thẻ RFID' : 'Chưa lấy được danh sách thẻ' }}</p>
+          }
+        </div>
+      </details>
 
     </div>
   `,
 
   styles: [`
-    :host {
-      display: block;
-      min-height: 100vh;
-    }
+    .iot-page { display: grid; gap: 16px; }
+    .iot-page > * { min-width: 0; }
+    app-lot-tabs { display: block; margin-bottom: -16px; }
+    .page-header, .log-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    h1 { margin: 0; font-size: 24px; }
+    h2 { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 0 0 16px; font-size: 16px; }
+    h2 small, .muted { color: var(--muted); font-size: 13px; font-weight: 400; }
+    .log-header h2 { margin: 0; }
+    .panel { padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+    .error-box { margin: 0; padding: 12px; border-radius: 10px; background: #fef2f2; color: var(--danger); white-space: pre-line; }
+    .empty { margin: 0; color: var(--muted); }
 
-    .iot-page {
-      padding: 28px 24px 40px;
-      color: #263445;
-    }
+    .chain { display: flex; margin: 0; padding: 0; list-style: none; }
+    .chain li { --c: #94a3b8; position: relative; flex: 1; display: grid; justify-items: center; align-content: start; gap: 4px; text-align: center; }
+    .chain li[data-state="ok"] { --c: #16a34a; }
+    .chain li[data-state="error"] { --c: #dc2626; }
+    .chain li + li::before { content: ''; position: absolute; top: 22px; right: calc(50% + 26px); left: calc(-50% + 26px); border-top: 3px solid var(--c); }
+    .chain li[data-state="error"]::before, .chain li[data-state="wait"]::before { border-top-style: dashed; }
+    .node { display: grid; place-items: center; width: 46px; height: 46px; border: 2px solid var(--c); border-radius: 50%; color: var(--c); font-size: 18px; }
+    .chain small { color: var(--muted); font-size: 12px; }
+    .chain li[data-state="error"] small { color: var(--danger); }
 
-    .page-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 14px;
-      margin-bottom: 18px;
-    }
+    .sensors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+    .sensor { --c: var(--status-available); --bg: var(--status-available-bg); padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+    .sensor[data-status="RESERVED"] { --c: var(--status-reserved); --bg: var(--status-reserved-bg); }
+    .sensor[data-status="OCCUPIED"] { --c: var(--status-occupied); --bg: var(--status-occupied-bg); }
+    .sensor header { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
+    .badge { padding: 4px 10px; border-radius: 99px; background: var(--bg); color: var(--c); font-size: 13px; font-weight: 600; }
+    .distance { margin: 10px 0; font-size: 26px; font-weight: 700; }
+    .distance.none { color: var(--muted); font-size: 16px; font-weight: 400; line-height: 34px; }
+    .bar { position: relative; height: 10px; border-radius: 99px; background: linear-gradient(90deg, #fca5a5 ${OCCUPIED_CM / BAR_MAX_CM * 100}%, #fde68a 0 ${FREE_CM / BAR_MAX_CM * 100}%, #bbf7d0 0); }
+    .bar.empty { background: #e2e8f0; }
+    .bar i { position: absolute; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 3px solid #fff; border-radius: 50%; background: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .35); transition: left .4s; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 14px 0 0; color: var(--muted); font-size: 13px; }
+    .zone { display: inline-block; width: 14px; height: 8px; margin-right: 6px; border-radius: 4px; background: #bbf7d0; }
+    .zone.occupied { background: #fca5a5; }
+    .zone.between { background: #fde68a; }
 
-    h1 {
-      margin: 0 0 6px;
-      font-size: 23px;
-      font-weight: 700;
-    }
+    .segmented, .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .chips { margin: 14px 0; }
+    .segmented button, .chips button { min-height: 40px; padding: 0 16px; border: 1px solid #d8dde2; background: #fff; color: #475569; cursor: pointer; }
+    .segmented [aria-pressed="true"], .chips [aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-dark); font-weight: 600; }
 
-    h2 {
-      margin: 0 0 14px;
-      font-size: 14px;
-      font-weight: 700;
-    }
+    .timeline { max-height: 460px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+    .timeline li { --c: #94a3b8; display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 10px 0; }
+    .timeline li + li { border-top: 1px solid var(--line); }
+    .timeline li[data-tone="in"] { --c: #16a34a; }
+    .timeline li[data-tone="out"] { --c: #2563eb; }
+    .timeline li[data-tone="denied"] { --c: #dc2626; }
+    .timeline li[data-tone="manual"] { --c: #d97706; }
+    .timeline time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .timeline div { position: relative; min-width: 0; padding-left: 20px; overflow-wrap: anywhere; }
+    .timeline div::before { content: ''; position: absolute; top: 5px; left: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+    .timeline p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+    .timeline li.empty { display: block; }
+    .repeat { margin-left: 8px; color: var(--muted); font-size: 13px; }
+    code { padding: 1px 5px; border-radius: 4px; background: #f1f5f9; color: #334155; font-size: 12px; }
 
-    h2 i {
-      margin-right: 5px;
-    }
+    summary { cursor: pointer; font-weight: 600; }
+    .cards { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .cards span { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+    .cards [data-card="BLOCKED"] { border-color: #fca5a5; color: var(--danger); }
 
-    .subtitle {
-      margin: 0;
-      font-size: 12px;
-      color: #64748b;
-    }
-
-    .refresh-button {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 9px 14px;
-      border: 1px solid #dce1e5;
-      border-radius: 6px;
-      background: white;
-      color: #334155;
-      cursor: pointer;
-      font-size: 12px;
-    }
-
-    .refresh-button:hover {
-      background: #f1f5f9;
-    }
-
-    .refresh-button:disabled {
-      opacity: .6;
-      cursor: not-allowed;
-    }
-
-    .realtime-information {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 10px 18px;
-      margin-bottom: 18px;
-      padding: 12px;
-      border: 1px solid #e2e8f0;
-      border-radius: 7px;
-      background: #f8fafc;
-      color: #64748b;
-      font-size: 12px;
-    }
-
-    .information-box,
-    .error-box {
-      padding: 12px;
-      margin-bottom: 16px;
-      border-radius: 6px;
-      font-size: 12px;
-      line-height: 1.6;
-    }
-
-    .information-box {
-      background: #eff6ff;
-      color: #1d4ed8;
-      border: 1px solid #bfdbfe;
-    }
-
-    .error-box {
-      background: #fef2f2;
-      color: #b91c1c;
-      border: 1px solid #fecaca;
-      white-space: pre-line;
-    }
-
-    .connection-grid,
-    .statistics-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-
-    .connection-card,
-    .stat-card {
-      min-height: 76px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 9px;
-      padding: 14px;
-      border: 1px solid #e0e3e7;
-      border-radius: 9px;
-      background: white;
-      font-size: 12px;
-    }
-
-    .connection-card small {
-      font-size: 11px;
-      color: #64748b;
-    }
-
-    .connection-status {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-    }
-
-    .connection-status strong {
-      font-size: 12px;
-      font-weight: 500;
-    }
-
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      flex-shrink: 0;
-      border-radius: 50%;
-      background: #94a3b8;
-    }
-
-    .status-dot.online {
-      background: #25945c;
-    }
-
-    .status-dot.offline {
-      background: #d04444;
-    }
-
-    .offline-text {
-      color: #b42318 !important;
-    }
-
-    .stat-card span {
-      color: #64748b;
-    }
-
-    .stat-card strong {
-      font-size: 25px;
-      font-weight: 700;
-    }
-
-    .green {
-      color: #15803d;
-    }
-
-    .orange {
-      color: #d97706;
-    }
-
-    .red {
-      color: #dc2626;
-    }
-
-    .monitor-grid {
-      display: grid;
-      grid-template-columns: 1.5fr 1fr;
-      gap: 20px;
-      align-items: start;
-    }
-
-    .monitor-section {
-      min-width: 0;
-    }
-
-    .table-wrapper {
-      width: 100%;
-      overflow-x: auto;
-      border: 1px solid #e0e3e7;
-      border-radius: 8px;
-      background: white;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      background: white;
-      font-size: 12px;
-    }
-
-    th {
-      padding: 12px 10px;
-      border-bottom: 1px solid #dce1e5;
-      text-align: left;
-      color: #344150;
-      font-weight: 600;
-      white-space: nowrap;
-      background: #f8fafc;
-    }
-
-    td {
-      padding: 12px 10px;
-      border-bottom: 1px solid #e9ecef;
-      color: #424b55;
-      white-space: nowrap;
-    }
-
-    tbody tr:last-child td {
-      border-bottom: none;
-    }
-
-    tbody tr:hover {
-      background: #f8fafc;
-    }
-
-    .status-badge {
-      display: inline-block;
-      padding: 5px 9px;
-      border-radius: 5px;
-      font-size: 11px;
-      background: #f1f5f9;
-      color: #64748b;
-    }
-
-    .status-badge.available {
-      background: #dcfce7;
-      color: #166534;
-    }
-
-    .status-badge.reserved {
-      background: #fef3c7;
-      color: #92400e;
-    }
-
-    .status-badge.occupied {
-      background: #fee2e2;
-      color: #991b1b;
-    }
-
-    .status-badge.in-use {
-      background: #dbeafe;
-      color: #1d4ed8;
-    }
-
-    .empty-state {
-      padding: 25px;
-      text-align: center;
-      color: #94a3b8;
-    }
-
-    .device-section,
-    .event-section {
-      margin-top: 25px;
-    }
-
-    .event-detail {
-      min-width: 180px;
-      max-width: 350px;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-
-    .distance-note {
-      display: inline-block;
-      margin-left: 6px;
-      color: #64748b;
-      font-size: 11px;
-      font-style: italic;
-    }
-
-    @media (max-width: 1100px) {
-      .monitor-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    @media (max-width: 850px) {
-      .connection-grid,
-      .statistics-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-    }
-
-    @media (max-width: 560px) {
-      .iot-page {
-        padding: 20px 14px;
-      }
-
-      .connection-grid,
-      .statistics-grid {
-        gap: 8px;
-      }
+    @media (max-width: 600px) {
+      .panel { padding: 14px; }
+      .chain { display: grid; gap: 18px; }
+      .chain li { grid-template-columns: 46px 1fr; justify-items: start; column-gap: 12px; text-align: left; }
+      .node { grid-row: span 2; }
+      .chain li + li::before { top: -18px; right: auto; left: 22px; height: 18px; border-top: 0; border-left: 3px solid var(--c); }
+      .timeline li { grid-template-columns: 1fr; gap: 2px; }
+      .timeline time { padding-left: 20px; }
     }
   `]
 })
@@ -880,75 +334,71 @@ export class IotComponent implements OnInit {
 
   readonly errorMessage = signal('');
 
-  readonly lastUpdated =
-    signal<string | null>(null);
-
-  readonly lastRealtimeUpdate =
-    signal<string | null>(null);
+  private readonly statusFailed = signal(false);
 
   // ==========================
   // COMPUTED
   // ==========================
 
-  readonly availableCount = computed(() =>
-    this.slots().filter(
-      slot => slot.status === 'AVAILABLE'
-    ).length
-  );
+  readonly logTab = signal<'gate' | 'mqtt'>('gate');
+  readonly eventFilter = signal<EventFilter>('all');
+  readonly eventFilters: { value: EventFilter; label: string }[] = [
+    { value: 'all', label: 'Tất cả' },
+    { value: 'in', label: 'Xe vào' },
+    { value: 'out', label: 'Xe ra' },
+    { value: 'denied', label: 'Từ chối' },
+    { value: 'manual', label: 'Mở cổng tay' }
+  ];
 
-  readonly reservedCount = computed(() =>
-    this.slots().filter(
-      slot => slot.status === 'RESERVED'
-    ).length
-  );
+  readonly filteredEvents = computed(() => {
+    const filter = this.eventFilter();
+    return filter === 'all'
+      ? this.events()
+      : this.events().filter(event => EVENT_GROUPS[filter].includes(event.event_type));
+  });
 
-  readonly occupiedCount = computed(() =>
-    this.slots().filter(
-      slot => slot.status === 'OCCUPIED'
-    ).length
-  );
+  private readonly mqttMessages = signal<MqttMessage[]>([]);
+  readonly mqttRows = computed(() => toMqttRows(this.mqttMessages()));
+  readonly mqttLoaded = signal(false);
+  readonly mqttPaused = signal(false);
+  readonly mqttError = signal('');
 
-  readonly connections = computed<ConnectionStatus[]>(() => {
+  // Số giây từ tín hiệu cuối của mạch, cập nhật theo nhịp hỏi trạng thái
+  private readonly now = signal(Date.now());
+  private readonly signalAge = computed(() => {
+    const seen = parseApiDate(this.gateway()?.gateway_last_seen);
+    return seen ? Math.max(0, Math.round((this.now() - seen.getTime()) / 1000)) : null;
+  });
 
+  readonly lastSeenText = computed(() => {
+    const age = this.signalAge();
+    if (age === null) return 'Chưa nhận được tín hiệu từ mạch';
+    if (age < 60) return `Tín hiệu từ mạch: ${age} giây trước`;
+    if (age < 3600) return `Tín hiệu từ mạch: ${Math.floor(age / 60)} phút trước`;
+    return 'Tín hiệu cuối: ' + this.formatDate(this.gateway()?.gateway_last_seen);
+  });
+
+  readonly chain = computed<ChainNode[]>(() => {
     const gateway = this.gateway();
+    const ws = this.websocketService.status();
+    const age = this.signalAge();
+    const online = (value: boolean | undefined): LinkState =>
+      value === undefined ? 'wait' : value ? 'ok' : 'error';
+    const label: Record<LinkState, string> = { ok: 'Hoạt động', wait: 'Chưa rõ', error: 'Mất kết nối' };
 
-    const wsStatus = this.websocketService.status();
+    const esp = online(gateway?.gateway_online);
+    // STM32 gửi SLOTS mỗi 10 giây, quá 30 giây không có tin thì chưa chắc còn hoạt động
+    const board: LinkState = esp !== 'ok' ? 'wait' : age !== null && age <= 30 ? 'ok' : 'wait';
+    const mqtt = online(gateway?.mqtt_connected);
+    const server = online(gateway ? true : this.statusFailed() ? false : undefined);
+    const web: LinkState = ws === 'CONNECTED' ? 'ok' : ws === 'CONNECTING' || ws === 'RECONNECTING' ? 'wait' : 'error';
 
     return [
-
-      {
-        name: 'WebSocket',
-        online:
-          wsStatus === 'CONNECTED'
-            ? true
-            : wsStatus === 'CONNECTING' ||
-              wsStatus === 'RECONNECTING'
-              ? null
-              : false,
-
-        detail: 'Frontend ↔ Backend'
-      },
-
-      {
-        name: 'MQTT Broker',
-        online: gateway?.mqtt_connected ?? null,
-        detail: 'Kết nối MQTT của Backend'
-      },
-
-      {
-        name: 'IoT Gateway',
-        online: gateway?.gateway_online ?? null,
-        detail: 'Trạng thái do Backend ghi nhận'
-      },
-
-      {
-        name: 'Gateway Last Seen',
-        online: null,
-        detail: this.formatDate(
-          gateway?.gateway_last_seen
-        )
-      }
-
+      { name: 'STM32', icon: 'pi-microchip', state: board, detail: board === 'ok' ? 'Cảm biến, RFID' : 'Chưa có tin mới' },
+      { name: 'ESP32', icon: 'pi-wifi', state: esp, detail: label[esp] },
+      { name: 'MQTT', icon: 'pi-share-alt', state: mqtt, detail: label[mqtt] },
+      { name: 'Máy chủ', icon: 'pi-server', state: server, detail: label[server] },
+      { name: 'Web', icon: 'pi-desktop', state: web, detail: web === 'ok' ? 'Trực tiếp' : web === 'wait' ? 'Đang kết nối lại' : 'Mất kết nối' }
     ];
   });
 
@@ -957,47 +407,13 @@ export class IotComponent implements OnInit {
   // ==========================
 
   constructor(
-    private authService: AuthService,
     private gateService: GateService,
     private slotService: SlotService,
     private reportService: ReportService,
     public websocketService: WebsocketService
   ) {}
 
-  // ==========================
-  // ROLE
-  // ==========================
-
-  get isAdmin(): boolean {
-
-    return this.authService
-      .getCurrentUser()?.role === 'admin';
-
-  }
-
-  get realtimeLabel(): string {
-
-    switch (this.websocketService.status()) {
-
-      case 'CONNECTED':
-        return 'Realtime đang hoạt động';
-
-      case 'CONNECTING':
-        return 'Đang kết nối';
-
-      case 'RECONNECTING':
-        return 'Đang kết nối lại';
-
-      case 'UNAUTHORIZED':
-        return 'Phiên kết nối không hợp lệ';
-
-      default:
-        return 'Realtime mất kết nối';
-
-    }
-  }
-
-  // ==========================
+// ==========================
   // INITIALIZATION
   // ==========================
 
@@ -1006,6 +422,8 @@ export class IotComponent implements OnInit {
     this.setupRefreshPipeline();
 
     this.setupRealtimeListeners();
+
+    this.setupPolling();
 
     this.loadData();
 
@@ -1054,7 +472,7 @@ export class IotComponent implements OnInit {
         catchError(error => {
 
           this.appendError(
-            'Danh sách slot',
+            'Danh sách chỗ',
             error
           );
 
@@ -1082,11 +500,7 @@ export class IotComponent implements OnInit {
 
       );
 
-    // Reports chỉ dành cho Admin
-
-    const events$ = this.isAdmin
-
-      ? this.reportService.getGateEvents(30).pipe(
+    const events$ = this.reportService.getGateEvents(100).pipe(
 
           timeout(15000),
 
@@ -1101,9 +515,7 @@ export class IotComponent implements OnInit {
 
           })
 
-        )
-
-      : of([] as GateEvent[]);
+        );
 
     forkJoin({
 
@@ -1142,7 +554,7 @@ export class IotComponent implements OnInit {
 
       next: result => {
 
-        this.gateway.set(result.gateway);
+        this.setGateway(result.gateway);
 
         if (result.slots !== null) {
 
@@ -1168,14 +580,6 @@ export class IotComponent implements OnInit {
 
         }
 
-        if (!this.errorMessage()) {
-
-          this.lastUpdated.set(
-            new Date().toISOString()
-          );
-
-        }
-
       },
 
       error: error => {
@@ -1188,6 +592,47 @@ export class IotComponent implements OnInit {
       }
 
     });
+  }
+
+  // ==========================
+  // POLLING
+  // ==========================
+
+  private setGateway(status: GatewayStatus | null): void {
+    this.gateway.set(status);
+    this.statusFailed.set(status === null);
+    this.now.set(Date.now());
+  }
+
+  private setupPolling(): void {
+    interval(3000)
+      .pipe(
+        filter(() => !document.hidden),
+        exhaustMap(() => {
+          if (this.logTab() === 'mqtt' && !this.mqttPaused()) this.loadMqtt();
+          return this.gateService.getGatewayStatus().pipe(timeout(10000), catchError(() => of(null)));
+        }),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(status => this.setGateway(status));
+  }
+
+  openMqtt(): void {
+    this.logTab.set('mqtt');
+    this.loadMqtt();
+  }
+
+  private loadMqtt(): void {
+    this.gateService.getMqttLog()
+      .pipe(timeout(10000), takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: messages => {
+          this.mqttError.set('');
+          this.mqttLoaded.set(true);
+          if (!this.mqttPaused()) this.mqttMessages.set(messages);
+        },
+        error: () => this.mqttError.set('Không tải được bản tin MQTT.')
+      });
   }
 
   // ==========================
@@ -1296,10 +741,6 @@ export class IotComponent implements OnInit {
       )
       .subscribe(() => {
 
-        this.lastRealtimeUpdate.set(
-          new Date().toISOString()
-        );
-
         this.requestRefresh();
 
       });
@@ -1351,10 +792,6 @@ export class IotComponent implements OnInit {
 
       return;
     }
-
-    this.lastRealtimeUpdate.set(
-      new Date().toISOString()
-    );
 
     if (this.loading()) {
 
@@ -1409,8 +846,6 @@ export class IotComponent implements OnInit {
     if (!data || typeof data.id !== 'number') {
       return;
     }
-
-    this.lastRealtimeUpdate.set(new Date().toISOString());
 
     this.slots.update(currentSlots =>
       currentSlots.map(slot => {
@@ -1509,6 +944,39 @@ export class IotComponent implements OnInit {
     return labels[eventType] || eventType;
   }
 
+  getEventTone(eventType: string): string {
+    return Object.entries(EVENT_GROUPS).find(([, types]) => types.includes(eventType))?.[0] ?? '';
+  }
+
+  describeEvent(event: GateEvent): string {
+    const person = event.actor_id ? event.actor_name : event.source === 'DEVICE' ? 'Tự động tại cổng' : 'Hệ thống';
+    return [
+      event.detail,
+      event.card_uid && `Thẻ ${event.card_uid}`,
+      event.gate && (event.gate === 'IN' ? 'Cổng vào' : 'Cổng ra'),
+      person
+    ].filter(Boolean).join(' · ');
+  }
+
+  hasDistance(slot: ParkingSlot): boolean {
+    return slot.distance_measured !== false && Number.isFinite(slot.distance_cm);
+  }
+
+  barPosition(distance: number | null | undefined): number {
+    return Math.min(Math.max(distance ?? 0, 0), BAR_MAX_CM) / BAR_MAX_CM * 100;
+  }
+
+  /** Hôm nay chỉ cần giờ; ngày khác kèm ngày */
+  formatTime(value: string): string {
+    const date = parseApiDate(value);
+    if (!date) return '—';
+    const today = toVnDateKey(date) === toVnDateKey(new Date());
+    return new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false,
+      ...(today ? { second: '2-digit' } : { day: '2-digit', month: '2-digit' })
+    }).format(date);
+  }
+
   formatDistance(
     value: number | null | undefined
   ): string {
@@ -1549,7 +1017,7 @@ export class IotComponent implements OnInit {
 
     if (httpErr?.status === 0) {
 
-      message = 'Không kết nối được Backend.';
+      message = 'Không kết nối được máy chủ.';
 
     } else if (httpErr?.status === 401) {
 
@@ -1561,7 +1029,7 @@ export class IotComponent implements OnInit {
 
     } else if (httpErr?.name === 'TimeoutError') {
 
-      message = 'Backend phản hồi quá thời gian chờ.';
+      message = 'Máy chủ phản hồi quá lâu.';
 
     } else if (
       typeof httpErr?.error?.detail === 'string'

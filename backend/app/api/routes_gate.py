@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import require_staff
+from app.core.security import require_admin, require_staff
 from app.core.time import format_utc_iso
 from app.models.models import ParkingSession, RfidCard, SessionStatus, User
 from app.schemas.schemas import (
@@ -39,6 +39,12 @@ async def get_gateway_status(_actor: User = Depends(require_staff)):
         "usb_gateway_online": mqtt_service.usb_gateway_online,
         "gateway_last_seen": format_utc_iso(mqtt_service.gateway_last_seen),
     }
+
+
+@router.get("/mqtt-log")
+async def get_mqtt_log(_admin: User = Depends(require_admin)):
+    """[Admin] Các bản tin MQTT/USB gần nhất giữa máy chủ và mạch, mới nhất trước."""
+    return mqtt_service.recent_messages()
 
 
 @router.get("/cards")

@@ -34,6 +34,7 @@ class SlotResponse(SlotBase):
     distance_cm: float
     distance_measured: bool = False
     updated_at: Optional[UtcDatetime] = None
+    reserved_until: Optional[UtcDatetime] = None  # giờ hết giữ chỗ, không kèm thông tin khách
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -93,6 +94,17 @@ class AdminBookingListResponse(BaseModel):
 class BookingVerifyRequest(BaseModel):
     qr_code_token: str = Field(..., description="Mã token quét từ QR code của khách")
     rfid_card_uid: CardUid
+
+
+class QrCheckRequest(BaseModel):
+    qr_code_token: str = Field(..., min_length=1, max_length=256)
+
+
+class QrCheckResponse(BaseModel):
+    booking_id: int
+    slot_id: int
+    slot_code: str
+    expires_at: UtcDatetime
 
 
 class CardCreate(BaseModel):

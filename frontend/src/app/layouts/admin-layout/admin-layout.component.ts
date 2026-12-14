@@ -67,25 +67,25 @@ interface MenuItem {
             </div>
 
             <div class="brand-subtitle">
-              {{ isAdmin ? 'ADMINISTRATION' : 'OPERATIONS' }}
+              {{ isAdmin ? 'Quản trị' : 'Trạm bảo vệ' }}
             </div>
 
           </div>
 
         </div>
 
-        <div class="sidebar-section">
-          QUẢN LÝ
-        </div>
+        
 
         <!-- NAVIGATION -->
 
-        <nav class="sidebar-nav">
+        <nav class="sidebar-nav" [class.compact]="visibleMenu.length > 5">
 
           @for (item of visibleMenu; track item.route) {
 
             <a
               [routerLink]="item.route"
+              [title]="item.label"
+              [attr.aria-label]="item.label"
               routerLinkActive="active"
             >
 
@@ -141,12 +141,7 @@ interface MenuItem {
 
         <header class="admin-topbar">
 
-          <div class="breadcrumb">
-
-            ParkSmart /
-            {{ isAdmin ? 'Administration' : 'Operations' }}
-
-          </div>
+          <div></div>
 
           <div class="topbar-right">
 
@@ -172,7 +167,7 @@ interface MenuItem {
               @switch (websocketService.status()) {
 
                 @case ('CONNECTED') {
-                  <span>Realtime</span>
+                  <span>Trực tuyến</span>
                 }
 
                 @case ('CONNECTING') {
@@ -213,15 +208,21 @@ interface MenuItem {
 
             </div>
 
-            <!-- NOTIFICATION -->
-
-            <i class="pi pi-bell"></i>
-
             <!-- USER NAME -->
 
             <span class="topbar-user">
               {{ currentUser()?.name || roleLabel }}
             </span>
+
+            <button
+              type="button"
+              class="logout-button topbar-logout"
+              title="Đăng xuất"
+              aria-label="Đăng xuất"
+              (click)="logout()"
+            >
+              <i class="pi pi-sign-out"></i>
+            </button>
 
           </div>
 
@@ -257,70 +258,15 @@ export class AdminLayoutComponent
   // ==========================
 
   readonly menuItems: MenuItem[] = [
-
-    {
-      label: 'Tổng quan',
-      icon: 'pi pi-chart-bar',
-      route: '/admin/dashboard',
-      roles: ['admin']
-    },
-
-    {
-      label: 'Check-in',
-      icon: 'pi pi-qrcode',
-      route: '/admin/check-in',
-      roles: ['admin', 'guard']
-    },
-
-    {
-      label: 'Quản lý tài khoản',
-      icon: 'pi pi-users',
-      route: '/admin/customers',
-      roles: ['admin']
-    },
-
-    {
-      label: 'Quản lý bãi xe',
-      icon: 'pi pi-map-marker',
-      route: '/admin/parking-lots',
-      roles: ['admin']
-    },
-
-    {
-      label: 'Quản lý đặt chỗ',
-      icon: 'pi pi-calendar',
-      route: '/admin/bookings',
-      roles: ['admin']
-    },
-
-    {
-      label: 'Lượt gửi xe',
-      icon: 'pi pi-car',
-      route: '/admin/parking-sessions',
-      roles: ['admin', 'guard']
-    },
-
-    {
-      label: 'Thanh toán & Doanh thu',
-      icon: 'pi pi-wallet',
-      route: '/admin/payments',
-      roles: ['admin', 'guard']
-    },
-
-    {
-      label: 'Giám sát IoT',
-      icon: 'pi pi-microchip',
-      route: '/admin/iot',
-      roles: ['admin', 'guard']
-    },
-
-    {
-      label: 'Tài khoản',
-      icon: 'pi pi-user',
-      route: '/admin/account',
-      roles: ['admin', 'guard']
-    }
-
+    { label: 'Tổng quan', icon: 'pi pi-chart-bar', route: '/admin/dashboard', roles: ['admin'] },
+    { label: 'Doanh thu', icon: 'pi pi-wallet', route: '/admin/revenue', roles: ['admin'] },
+    { label: 'Check-in', icon: 'pi pi-qrcode', route: '/admin/check-in', roles: ['guard'] },
+    { label: 'Lượt gửi xe', icon: 'pi pi-car', route: '/admin/parking-sessions', roles: ['admin', 'guard'] },
+    { label: 'Thu phí', icon: 'pi pi-wallet', route: '/admin/payments', roles: ['guard'] },
+    { label: 'Đặt chỗ', icon: 'pi pi-calendar', route: '/admin/bookings', roles: ['admin'] },
+    { label: 'Bãi xe & thiết bị', icon: 'pi pi-map-marker', route: '/admin/parking-lots', roles: ['admin'] },
+    { label: 'Tài khoản', icon: 'pi pi-users', route: '/admin/customers', roles: ['admin'] },
+    { label: 'Hồ sơ của tôi', icon: 'pi pi-user', route: '/admin/account', roles: ['admin', 'guard'] }
   ];
 
   // ==========================
@@ -386,26 +332,7 @@ export class AdminLayoutComponent
       return [];
     }
 
-    return this.menuItems
-      .filter(item =>
-        item.roles.includes(user.role)
-      )
-      .map(item => {
-
-        if (
-          user.role === 'guard' &&
-          item.route === '/admin/payments'
-        ) {
-
-          return {
-            ...item,
-            label: 'Thanh toán'
-          };
-
-        }
-
-        return item;
-      });
+    return this.menuItems.filter(item => item.roles.includes(user.role));
   }
 
   // ==========================

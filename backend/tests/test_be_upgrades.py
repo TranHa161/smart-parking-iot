@@ -93,28 +93,29 @@ async def test_two_physical_swipes_one_persistent_session_and_two_open_commands(
         await mqtt_service._handle_gateway_text("parking/gate/up", "RFID:" + uid)
         second, = await sessions()
         assert second["id"] == first["id"] and second["time_in"] == first["time_in"]
-        assert second["time_out"] == second["exit_requested_at"] >= first["time_in"]
+        assert second["exit_requested_at"] >= first["time_in"] and not second["time_out"]
         assert second["status"] == "PAYMENT_PENDING" and second["payment_status"] == "UNPAID"
         assert second["total_fee"] == settings.HOURLY_RATE
+        # Exit swipe only quotes the fee; the gate stays closed and the slot stays held.
         assert [c.args[0] for c in wire.call_args_list] == [
-            "OPEN_GATE", "RESERVE:1", "OPEN_GATE", "CANCEL:1",
+            "OPEN_GATE", "RESERVE:1", f"FEE:{settings.HOURLY_RATE}",
         ]
         scans = [c.args[1] for c in ws_manager.broadcast.call_args_list if c.args[0] == "RFID_SCANNED"]
         assert [(s["gate"], s["session_id"]) for s in scans] == [("IN", first["id"]), ("OUT", first["id"])]
-        # The same UID can enter again before collection. Payment must not free it twice.
-        await handle_gateway_rfid_swipe(uid, issue_mode=True)
+        # An unpaid card cannot start a new entry, even with Check-in open: it re-quotes the fee.
+        again = await handle_gateway_rfid_swipe(uid, issue_mode=True)
+        assert again["gate"] == "OUT" and again["session_id"] == first["id"] and not again["issued"]
         wire.reset_mock()
         await confirm_payment(first["id"])
-        wire.assert_not_called()
-        new, old = await sessions()
-        assert new["status"] == "PARKING" and old["status"] == "EXITED"
-        assert old["time_out"] == second["time_out"]
+        assert [c.args[0] for c in wire.call_args_list] == ["OPEN_GATE", "CANCEL:1"]
+        paid, = await sessions()
+        assert paid["status"] == "EXITED" and paid["time_out"] >= second["exit_requested_at"]
         async with db() as s:
-            assert (await s.scalar(select(RfidCard).where(RfidCard.card_uid == uid))).status == "IN_USE"
-            assert (await s.get(Slot, 1)).status == SlotStatus.RESERVED
+            assert (await s.scalar(select(RfidCard).where(RfidCard.card_uid == uid))).status == "ACTIVE"
+            assert (await s.get(Slot, 1)).status == SlotStatus.AVAILABLE
             entries = (await s.scalars(select(GateEvent.event_type).where(
                 GateEvent.session_id == first["id"]).order_by(GateEvent.id))).all()
-            assert entries == ["WALK_IN_ISSUED", "ENTRY", "EXIT_REQUESTED", "VEHICLE_EXITED", "PAYMENT_CONFIRMED"]
+            assert entries == ["WALK_IN_ISSUED", "ENTRY", "EXIT_REQUESTED", "PAYMENT_CONFIRMED", "VEHICLE_EXITED"]
     finally:
         ws_manager.disconnect(staff)
 
@@ -209,8 +210,8 @@ async def test_a1_confirm_payment_closes_session_and_releases_resources(client, 
         "session_id": sid,
         "total_fee": settings.HOURLY_RATE,
         "status": "EXITED",
-        "card_released": False,
-        "command_sent": False,
+        "card_released": True,
+        "command_sent": True,
     }
 
     # Card is immediately ACTIVE in /gate/cards and slot is AVAILABLE
@@ -314,18 +315,20 @@ async def test_a3_issue_mode_and_staff_only_ws(db, monkeypatch):
     assert r_existing["gate"] == "IN"
     assert r_existing["device_command"] == "OPEN_GATE"
 
-    # 4. Exit works even if the guard has left Check-in.
+    # 4. Exit swipe works even if the guard has left Check-in: LCD shows the fee, gate stays closed.
     r_out = await handle_gateway_rfid_swipe("CARD2")
     assert r_out["action"] == "GATE_FLOW"
     assert r_out["gate"] == "OUT"
-    assert r_out["device_command"] == "OPEN_GATE"
+    assert r_out["device_command"] == f"FEE:{settings.HOURLY_RATE}"
+    assert r_out["total_fee"] == settings.HOURLY_RATE
     assert r_out["session_id"] == r_existing["session_id"]
-    assert mqtt_service.publish_barrier_command.call_count == 3
-    down_mock.assert_not_called()
+    assert mqtt_service.publish_barrier_command.call_count == 2
+    down_mock.assert_called_once_with(f"FEE:{settings.HOURLY_RATE}")
 
-    # 5. A payment does not move the servo. Outside Check-in the grace window still works.
+    # 5. Collecting the fee opens the exit gate. Afterwards the grace window still works.
     await confirm_payment(r_out["session_id"])
     assert mqtt_service.publish_barrier_command.call_count == 3
+    mqtt_service.publish_barrier_command.assert_called_with(gate="OUT", action="OPEN", duration_seconds=5)
     r_reopen = await handle_gateway_rfid_swipe("CARD2")
     assert r_reopen["action"] == "EXIT_REOPEN"
     assert r_reopen["device_command"] == "OPEN_GATE"

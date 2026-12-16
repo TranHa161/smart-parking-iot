@@ -52,7 +52,7 @@ Topic `parking/gate/status`: `online` / `offline` (Last Will). Giữ nguyên.
 
 Quy tắc bắt buộc:
 
-- Mỗi lần quẹt hợp lệ sau lọc trùng nhận `OPEN_GATE`, lần bị từ chối nhận `DENY`. Mạch vẫn hiểu `FEE` và `SCAN_OK` để tương thích bản cũ.
+- Mỗi lần quẹt hợp lệ sau lọc trùng nhận đúng một phản hồi: quẹt vào nhận `OPEN_GATE`, quẹt ra nhận `FEE:<số tiền>` (cổng **không** mở), lần bị từ chối nhận `DENY`. Cổng ra chỉ mở (`OPEN_GATE`) khi bảo vệ bấm "Đã thu · Mở cổng" trên trang Check-in. Mạch vẫn hiểu `SCAN_OK` để tương thích bản cũ.
 - Firmware: nhận bất kỳ phản hồi nào trong 4 lệnh trên thì thoát trạng thái chờ. Chỉ báo "SERVER TIMEOUT" khi quá 5 giây không có phản hồi.
 - Firmware gặp lệnh không biết thì bỏ qua (firmware hiện tại đã làm vậy).
 - Backend gửi các lệnh xuống **cách nhau ít nhất 150 ms**, `OPEN_GATE` được ưu tiên lên đầu hàng đợi. Lý do: firmware cũ chỉ giữ được một lệnh chờ (F3).

@@ -154,7 +154,8 @@ def _exit_result(parking):
 
 
 async def _exit(db, parking, events, now, actor_id, source):
-    # Preserve an existing quote if this session was awaiting payment before the upgrade.
+    """Quẹt ra chỉ báo phí. Cổng mở và xe được ghi nhận ra khi bảo vệ xác nhận thu tiền."""
+    # Quẹt lại khi chưa trả giữ nguyên số tiền đã báo.
     if parking.status == SessionStatus.PARKING:
         hours = max(1, math.ceil((now - parking.time_in).total_seconds() / 3600))
         parking.total_fee = hours * settings.HOURLY_RATE
@@ -163,10 +164,14 @@ async def _exit(db, parking, events, now, actor_id, source):
         log_gate_event(db, GateEventType.EXIT_REQUESTED, actor_id=actor_id, source=source,
                        gate="OUT", card_uid=parking.card_uid, session_id=parking.id,
                        detail=f"Phí {parking.total_fee} VND")
-    await _record_exit(db, parking, events, now, actor_id, source)
     result = _exit_result(parking)
     events.append(("PAYMENT_REQUIRED", result))
     return result
+
+
+def _fee_command(parking) -> str:
+    """Lệnh cho LCD hiện số tiền phải trả khi xe ra."""
+    return f"FEE:{parking.total_fee}"
 
 
 async def process_rfid_swipe(gate: str, card_uid: str, actor_id=None, source="DEVICE"):
@@ -176,6 +181,7 @@ async def process_rfid_swipe(gate: str, card_uid: str, actor_id=None, source="DE
     card_uid = card_uid.strip().upper()
     events = []
     error = None
+    fee_cmd = None
     async with state_transaction() as db:
         now = utc_now()
         await expire_holds(db, events, now=now)
@@ -198,6 +204,7 @@ async def process_rfid_swipe(gate: str, card_uid: str, actor_id=None, source="DE
                           "status": parking.status.value}
             elif parking.status in {SessionStatus.PARKING, SessionStatus.PAYMENT_PENDING}:
                 result = await _exit(db, parking, events, now, actor_id, source)
+                fee_cmd = _fee_command(parking)
             else:
                 raise HTTPException(409, "Xe chưa quẹt thẻ vào")
         except HTTPException as exc:
@@ -205,9 +212,13 @@ async def process_rfid_swipe(gate: str, card_uid: str, actor_id=None, source="DE
             log_gate_event(db, GateEventType.DENIED, actor_id=actor_id, source=source,
                            gate=gate, card_uid=card_uid, detail=str(exc.detail))
     if not error:
-        result["command_sent"] = not result.get("duplicate") and mqtt_service.publish_barrier_command(
-            gate=gate, action="OPEN", duration_seconds=5
-        )
+        if fee_cmd:
+            # Xe ra: chỉ hiện phí, cổng mở khi bảo vệ xác nhận thu tiền.
+            result["command_sent"] = mqtt_service.publish_gateway_down(fee_cmd)
+        else:
+            result["command_sent"] = not result.get("duplicate") and mqtt_service.publish_barrier_command(
+                gate=gate, action="OPEN", duration_seconds=5
+            )
     await dispatch(events)
     if error:
         raise error
@@ -273,6 +284,7 @@ async def handle_gateway_rfid_swipe(
     gate = "IN"
     reason = None
     registered = issued = False
+    fee_cmd = None
     target = target or IssueTarget()
 
     async with state_transaction() as db:
@@ -300,6 +312,7 @@ async def handle_gateway_rfid_swipe(
             elif parking.status in {SessionStatus.PARKING, SessionStatus.PAYMENT_PENDING}:
                 gate = "OUT"
                 await _exit(db, parking, events, now, None, "DEVICE")
+                fee_cmd = _fee_command(parking)
             elif parking.status in {SessionStatus.PAID, SessionStatus.EXITED}:
                 gate = "OUT"
                 count = await db.scalar(select(func.count()).select_from(GateEvent).where(
@@ -327,17 +340,24 @@ async def handle_gateway_rfid_swipe(
             "session_id": parking.id if parking else None,
             "slot_id": parking.slot_id if parking else None,
             "issued": issued, "reason": reason,
+            "total_fee": parking.total_fee if fee_cmd else None,
         }
 
     # Send before slot updates / websocket I/O so a slow browser cannot delay the servo.
     if reason:
-        sent = mqtt_service.publish_gateway_down("DENY")
+        command = "DENY"
+        sent = mqtt_service.publish_gateway_down(command)
+    elif fee_cmd:
+        # Xe ra: LCD hiện số tiền, cổng đóng đến khi bảo vệ xác nhận thu tiền.
+        command = fee_cmd
+        sent = mqtt_service.publish_gateway_down(command)
     else:
+        command = "OPEN_GATE"
         sent = mqtt_service.publish_barrier_command(gate=gate, action="OPEN", duration_seconds=5)
     scan["command_sent"] = sent
     events.append(("RFID_SCANNED", scan))
     await dispatch(events)
-    return {**scan, "device_command": "DENY" if reason else "OPEN_GATE"}
+    return {**scan, "device_command": command}
 
 
 async def confirm_payment(session_id: int, guard_note: str | None = None, actor_id: int | None = None):

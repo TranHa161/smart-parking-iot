@@ -5,7 +5,8 @@ import {
   DestroyRef,
   inject,
   signal,
-  computed
+  computed,
+  HostListener
 } from '@angular/core';
 
 import { FormsModule } from '@angular/forms';
@@ -46,8 +47,22 @@ import {
   ParkingSession
 } from '../../../models/gate.models';
 
-import { RfidScannedData } from '../../../models/websocket.models';
-import { formatVnClock, formatVnDate } from '../../../shared/date.util';
+import {
+  PaymentConfirmedData,
+  PaymentRequiredData,
+  RfidScannedData
+} from '../../../models/websocket.models';
+import { formatVnClock, formatVnDate, parseApiDate } from '../../../shared/date.util';
+
+// Xe đã quẹt ra, đang chờ bảo vệ thu tiền để mở cổng
+interface ExitDue {
+  id: number;
+  card_uid: string;
+  slot_id?: number | null;
+  total_fee: number;
+  time_in?: string | null;
+  exit_requested_at?: string | null;
+}
 
 interface RfidActivityLog {
   time: string;
@@ -115,15 +130,38 @@ interface RfidActivityLog {
           <strong>{{ hero().title }}</strong>
           <p>{{ hero().text }}</p>
         </div>
-        @if (paymentSessionId(); as id) {
-          <a class="btn" routerLink="/admin/payments" [queryParams]="{ session: id }">Thu phí</a>
-        }
         @if (message()) {
           <button type="button" class="btn icon-btn" aria-label="Đóng thông báo" (click)="clearMessage()">
             <i class="pi pi-times"></i>
           </button>
         }
       </section>
+
+      <!-- Xe ra chờ thu tiền: cổng chỉ mở khi bảo vệ xác nhận -->
+      @for (exit of pendingExits(); track exit.id) {
+        <section class="exit-due" aria-live="polite" [attr.aria-label]="'Xe ra chờ thu tiền, thẻ ' + exit.card_uid">
+          <div class="exit-info">
+            <span class="exit-label">Xe ra · {{ getSlotCode(exit.slot_id) }} · Thẻ {{ exit.card_uid }}</span>
+            <strong class="exit-fee">{{ formatCurrency(exit.total_fee) }}</strong>
+            <span>Vào {{ formatDate(exit.time_in) }} · Gửi {{ formatDuration(exit.time_in, exit.exit_requested_at) }}</span>
+            @if (exitError()?.id === exit.id) {
+              <p class="exit-error" role="alert">{{ exitError()!.text }}</p>
+            }
+          </div>
+          <button
+            type="button"
+            class="btn btn-pay"
+            [disabled]="confirmingId() !== null"
+            (click)="confirmExitPayment(exit)"
+          >
+            <i class="pi pi-lock-open" aria-hidden="true"></i>
+            {{ confirmingId() === exit.id ? 'Đang mở cổng...' : 'Đã thu · Mở cổng' }}
+            @if (pendingExits().length === 1 && confirmingId() === null) {
+              <kbd>Enter</kbd>
+            }
+          </button>
+        </section>
+      }
 
       <!-- Chọn trước khi quẹt thẻ -->
       <div class="options">
@@ -341,6 +379,24 @@ interface RfidActivityLog {
     .hero[data-tone="error"] { background: #b91c1c; color: #fff; }
     .hero[data-tone="off"] { background: #e2e8f0; color: #475569; }
 
+    .exit-due {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding: 20px 24px;
+      border: 2px solid #f59e0b; border-radius: 18px; background: #fffbeb; color: #78350f;
+    }
+    .exit-info { flex: 1; min-width: 220px; display: grid; gap: 4px; overflow-wrap: anywhere; }
+    .exit-label { font-weight: 600; }
+    .exit-fee { font-size: 34px; line-height: 1.15; color: #92400e; }
+    .exit-error { margin: 4px 0 0; color: var(--danger); font-weight: 600; }
+    .btn-pay {
+      min-height: 56px; padding: 0 24px; font-size: 17px;
+      background: #15803d; border-color: #15803d; color: #fff;
+    }
+    .btn-pay:hover:not(:disabled) { background: #166534; border-color: #166534; }
+    .btn-pay kbd {
+      padding: 2px 6px; border: 1px solid rgba(255, 255, 255, .6); border-radius: 6px;
+      font: 600 12px/1.2 inherit; opacity: .9;
+    }
+
     .options { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
     .panel { padding: 18px 20px; background: #fff; border: 1px solid var(--line); border-radius: 14px; }
     .control {
@@ -401,7 +457,10 @@ interface RfidActivityLog {
       .header-actions .btn-danger { flex: 1; min-width: 0; padding-inline: 4px; }
       /* Điện thoại: quét QR nằm ngay đầu trang */
       .options { display: contents; }
-      .page-header, .notice { order: -2; }
+      .page-header, .notice, .exit-due { order: -2; }
+      .exit-due { gap: 14px; padding: 16px; }
+      .exit-fee { font-size: 28px; }
+      .btn-pay { width: 100%; }
       .scan-panel { order: -1; }
       .scan-panel h2 { display: none; }
       .hero { min-height: 0; gap: 14px; padding: 16px; }
@@ -448,7 +507,15 @@ export class CheckInComponent implements OnInit {
 
   readonly messageTitle = signal('');
 
-  readonly paymentSessionId = signal<number | null>(null);
+  // Lượt xe ra nhận qua WebSocket, trước khi danh sách phiên kịp tải lại
+  private readonly liveExits = signal<ExitDue[]>([]);
+
+  // Lượt đã thu tiền (tại trang này hoặc trang khác), ẩn ngay không chờ tải lại
+  private readonly settledExits = signal<ReadonlySet<number>>(new Set());
+
+  readonly confirmingId = signal<number | null>(null);
+
+  readonly exitError = signal<{ id: number; text: string } | null>(null);
 
   private messageTimer?: ReturnType<typeof setTimeout>;
 
@@ -510,6 +577,26 @@ export class CheckInComponent implements OnInit {
     return [...this.sessions()]
       .sort((a, b) => key(b).localeCompare(key(a)) || b.id - a.id)
       .slice(0, 5);
+  });
+
+  // Xe đã quẹt ra và đang chờ thu tiền, xe đến trước đứng trước
+  readonly pendingExits = computed((): ExitDue[] => {
+    const settled = this.settledExits();
+    const due = new Map<number, ExitDue>();
+    const closed = new Set<number>();
+    for (const s of this.sessions()) {
+      if (s.status === 'PAYMENT_PENDING' && !s.time_out) {
+        due.set(s.id, s);
+      } else if (s.status !== 'PARKING' && s.status !== 'PAYMENT_PENDING') {
+        closed.add(s.id);
+      }
+    }
+    for (const exit of this.liveExits()) {
+      if (!due.has(exit.id) && !closed.has(exit.id)) due.set(exit.id, exit);
+    }
+    return [...due.values()]
+      .filter(exit => !settled.has(exit.id))
+      .sort((a, b) => (a.exit_requested_at ?? '').localeCompare(b.exit_requested_at ?? '') || a.id - b.id);
   });
 
   // Gộp WebSocket, MQTT và ESP32 thành một trạng thái
@@ -767,6 +854,34 @@ export class CheckInComponent implements OnInit {
 
       });
 
+    this.websocketService.messages$
+      .pipe(
+        filter(message => message.event === 'PAYMENT_REQUIRED'),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(message => {
+        const data = message.data as PaymentRequiredData;
+        if (data.status !== 'PAYMENT_PENDING' || data.time_out) return;
+        const exit: ExitDue = {
+          id: data.session_id,
+          card_uid: data.card_uid,
+          slot_id: data.slot_id,
+          total_fee: data.total_fee,
+          time_in: data.time_in,
+          exit_requested_at: data.exit_requested_at
+        };
+        this.liveExits.update(list => [...list.filter(e => e.id !== exit.id), exit]);
+      });
+
+    this.websocketService.messages$
+      .pipe(
+        filter(message => message.event === 'PAYMENT_CONFIRMED'),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(message => {
+        this.settleExit((message.data as PaymentConfirmedData).session_id);
+      });
+
     this.websocketService.on('RFID_SCANNED')
       .pipe(
         takeUntilDestroyed(this.destroyRef)
@@ -871,13 +986,28 @@ export class CheckInComponent implements OnInit {
     const direction = reopened ? 'Mở lại cổng ra' : event.gate === 'OUT' ? 'Xe ra' : 'Xe vào';
     const title = `${direction} · ${this.getSlotCode(event.slot_id)}`;
     const sent = event.command_sent === true;
+
+    // Quẹt ra chỉ báo phí lên màn hình cổng, cổng mở khi bảo vệ bấm "Đã thu"
+    if (event.gate === 'OUT' && !reopened) {
+      const fee = event.total_fee != null ? this.formatCurrency(event.total_fee) : 'phí gửi xe';
+      this.appendRfidLog(cardUid, 'OUT', `${title} · Chờ thu ${fee}`);
+      this.showMessage(
+        sent
+          ? `Thu ${fee} rồi bấm "Đã thu · Mở cổng" · Thẻ ${cardUid}`
+          : `Màn hình cổng chưa hiện được số tiền, hãy báo khách ${fee} · Thẻ ${cardUid}`,
+        !sent,
+        title
+      );
+      this.requestRefresh();
+      return;
+    }
+
     const command = sent
       ? 'Đã gửi lệnh mở cổng'
       : 'Chưa gửi được lệnh mở cổng, hãy kiểm tra barrier trước khi quẹt tiếp';
 
     this.appendRfidLog(cardUid, event.gate ?? action, `${title} · ${command}`);
     this.showMessage(`${command} · Thẻ ${cardUid}`, !sent, title);
-    this.paymentSessionId.set(event.gate === 'OUT' && !reopened ? event.session_id ?? null : null);
     this.requestRefresh();
   }
 
@@ -1059,6 +1189,69 @@ export class CheckInComponent implements OnInit {
   }
 
   // ==========================
+  // THU TIỀN XE RA
+  // ==========================
+
+  confirmExitPayment(exit: ExitDue): void {
+
+    if (this.confirmingId() !== null) return;
+
+    this.confirmingId.set(exit.id);
+    this.exitError.set(null);
+
+    this.gateService
+      .confirmPayment({ session_id: exit.id })
+      .pipe(
+        timeout(15000),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.confirmingId.set(null))
+      )
+      .subscribe({
+        next: response => {
+          this.settleExit(exit.id);
+          const title = `Đã thu ${this.formatCurrency(response.total_fee)} · ${this.getSlotCode(exit.slot_id)}`;
+          if (response.command_sent) {
+            this.showMessage(`Đã mở cổng ra · Thẻ ${exit.card_uid}`, false, title);
+          } else {
+            this.showMessage(
+              response.duplicate
+                ? 'Lượt này đã được thu trước đó. Nếu cổng chưa mở, dùng "Mở cổng khẩn cấp".'
+                : 'Chưa gửi được lệnh mở cổng. Dùng "Mở cổng khẩn cấp" để cho xe qua.',
+              true,
+              title
+            );
+          }
+          this.requestRefresh();
+        },
+        error: err => {
+          this.exitError.set({
+            id: exit.id,
+            text: this.getErrorMessage(err, 'Chưa xác nhận được thu tiền. Hãy thử lại.')
+          });
+          this.requestRefresh();
+        }
+      });
+
+  }
+
+  // Enter = "Đã thu · Mở cổng" khi chỉ có một xe đang chờ, tránh mở nhầm xe
+  @HostListener('document:keydown.enter', ['$event'])
+  onEnterKey(event: Event): void {
+    const target = event.target;
+    if (target instanceof Element && target.closest('input, textarea, select, button, a, dialog')) return;
+    const exits = this.pendingExits();
+    if (exits.length !== 1 || this.confirmingId() !== null) return;
+    event.preventDefault();
+    this.confirmExitPayment(exits[0]);
+  }
+
+  private settleExit(sessionId: number): void {
+    this.settledExits.update(ids => new Set(ids).add(sessionId));
+    this.liveExits.update(list => list.filter(e => e.id !== sessionId));
+    if (this.exitError()?.id === sessionId) this.exitError.set(null);
+  }
+
+  // ==========================
   // OVERRIDE BARRIER (FA3)
   // ==========================
 
@@ -1150,6 +1343,19 @@ export class CheckInComponent implements OnInit {
 
   readonly formatClock = formatVnClock;
 
+  formatCurrency(value: number): string {
+    return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value);
+  }
+
+  formatDuration(from?: string | null, to?: string | null): string {
+    const start = parseApiDate(from);
+    const end = parseApiDate(to) ?? new Date();
+    if (!start) return '—';
+    const minutes = Math.max(0, Math.floor((end.getTime() - start.getTime()) / 60000));
+    const hours = Math.floor(minutes / 60);
+    return hours ? `${hours} giờ ${minutes % 60} phút` : `${minutes} phút`;
+  }
+
   formatDate(
     value?: string | null
   ): string {
@@ -1167,16 +1373,14 @@ export class CheckInComponent implements OnInit {
   ): void {
 
     clearTimeout(this.messageTimer);
-    this.paymentSessionId.set(null);
     this.message.set(message);
     this.messageTitle.set(title);
     this.isError.set(error);
 
-    // Xong một khách thì tự về màn hình chờ; lỗi và thu phí giữ lại để xử lý
+    // Xong một khách thì tự về màn hình chờ; lỗi giữ lại để xử lý.
+    // Xe ra chờ thu tiền vẫn nằm ở khung riêng bên dưới.
     if (!error) {
-      this.messageTimer = setTimeout(() => {
-        if (!this.paymentSessionId()) this.clearMessage();
-      }, 10000);
+      this.messageTimer = setTimeout(() => this.clearMessage(), 10000);
     }
 
   }
@@ -1184,7 +1388,6 @@ export class CheckInComponent implements OnInit {
   clearMessage(): void {
     clearTimeout(this.messageTimer);
     this.message.set('');
-    this.paymentSessionId.set(null);
   }
 
   private appendLoadError(

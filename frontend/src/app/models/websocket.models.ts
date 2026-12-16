@@ -106,6 +106,7 @@ export interface RfidScannedData {
   issued?: boolean;
   command_sent?: boolean;
   reason?: string | null;
+  total_fee?: number | null;
 }
 
 export interface GateDeniedData {
@@ -128,6 +129,8 @@ export interface PaymentRequiredData {
   success: boolean;
   session_id: number;
   card_uid: string;
+  slot_id?: number | null;
+  time_out?: string | null;
   status: SessionStatus;
   total_fee: number;
   time_in: string;

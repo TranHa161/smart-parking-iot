@@ -73,7 +73,8 @@ async def main():
                 )
                 assert response.status_code == 200, response.text
 
-            # The OUT swipe already released the card and opened the barrier.
+            # The OUT swipe only quotes the fee; collecting it releases the card and opens the barrier.
+            assert mqtt_service.publish_barrier_command.call_count == 1
             pay1 = await client.post(
                 '/api/gate/payment/confirm',
                 headers=guard_headers,
@@ -81,8 +82,8 @@ async def main():
             )
             assert pay1.status_code == 200, pay1.text
             assert pay1.json()['status'] == 'EXITED'
-            assert pay1.json()['card_released'] is False
-            assert pay1.json()['command_sent'] is False
+            assert pay1.json()['card_released'] is True
+            assert pay1.json()['command_sent'] is True
             assert pay1.json()['duplicate'] is False
 
             pay2 = await client.post(

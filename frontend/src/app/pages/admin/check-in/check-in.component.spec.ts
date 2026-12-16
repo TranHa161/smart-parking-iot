@@ -17,6 +17,7 @@ describe('Check-in RFID', () => {
     const send = vi.fn();
     const sessions = vi.fn().mockReturnValue(of([]));
     const override = vi.fn();
+    const confirmPayment = vi.fn();
     const messages = new Subject<{ event: string; data: unknown }>();
     const checkQr = vi.fn().mockReturnValue(of({ booking_id: 5, slot_id: 1, slot_code: 'A1', expires_at: '2026-12-15T07:30:00Z' }));
     TestBed.configureTestingModule({
@@ -24,7 +25,7 @@ describe('Check-in RFID', () => {
         provideRouter([]),
         { provide: GateService, useValue: {
           getGatewayStatus: () => of(null), getSessions: sessions,
-          overrideBarrier: override
+          overrideBarrier: override, confirmPayment
         } },
         { provide: BookingService, useValue: { checkQr } },
         { provide: SlotService, useValue: {
@@ -38,36 +39,84 @@ describe('Check-in RFID', () => {
     });
     const fixture = TestBed.createComponent(CheckInComponent);
     fixture.detectChanges();
-    return { fixture, component: fixture.componentInstance, scans, send, sessions, override, messages, checkQr };
+    return { fixture, component: fixture.componentInstance, scans, send, sessions, override, messages, checkQr, confirmPayment };
   }
 
-  it('refreshes the same session on IN and OUT, including the exit time before payment', () => {
+  it('on exit shows the fee and opens the gate only after the guard confirms payment', () => {
     vi.useFakeTimers();
     try {
-      const { fixture, component, scans, sessions } = setup();
+      const { fixture, component, scans, sessions, messages, confirmPayment } = setup();
+      const el = fixture.nativeElement as HTMLElement;
       const event = { card_uid: 'A473C441', session_id: 7, slot_id: 1,
         action: 'GATE_FLOW', command_sent: true } as const;
-      const row = { id: 7, card_uid: event.card_uid, slot_id: 1, time_in: '2026-12-13T07:30:00Z' };
+      const row = { id: 7, card_uid: event.card_uid, slot_id: 1, time_in: '2026-12-13T07:30:00Z',
+        total_fee: 10000 };
       sessions.mockReturnValue(of([{ ...row, status: 'PARKING' }]));
       scans.next({ ...event, gate: 'IN', issued: true });
       vi.advanceTimersByTime(1600);
       fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).toContain('Đang gửi xe');
-      sessions.mockReturnValue(of([{ ...row, status: 'PAYMENT_PENDING', time_out: '2026-12-13T07:35:00Z' }]));
-      scans.next({ ...event, gate: 'OUT' });
-      vi.advanceTimersByTime(1600);
+      expect(el.textContent).toContain('Đang gửi xe');
+      expect(el.querySelector('.exit-due')).toBeNull();
+
+      // Quẹt ra: khung thu tiền hiện ngay từ WebSocket, chưa cần tải lại
+      messages.next({ event: 'PAYMENT_REQUIRED', data: { session_id: 7, card_uid: event.card_uid,
+        slot_id: 1, status: 'PAYMENT_PENDING', total_fee: 10000, time_in: row.time_in,
+        exit_requested_at: '2026-12-13T08:35:00Z' } });
+      scans.next({ ...event, gate: 'OUT', total_fee: 10000 });
       fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).toContain('Đã ra · Chờ thu phí');
-      expect(fixture.nativeElement.textContent).toContain('14:35');
-      expect(fixture.nativeElement.querySelector('.hero').textContent).toContain('Xe ra · A1');
-      expect(fixture.nativeElement.querySelector('.hero a').textContent).toContain('Thu phí');
+      const due = () => el.querySelector('.exit-due') as HTMLElement | null;
+      expect(due()!.textContent).toContain('A1');
+      expect(due()!.textContent).toContain('10.000');
+      expect(due()!.textContent).toContain('1 giờ 5 phút');
+      expect(el.querySelector('.hero')!.textContent).toContain('Xe ra · A1');
+      expect(el.querySelector('.hero')!.textContent).toContain('Thu 10.000');
+      expect(confirmPayment).not.toHaveBeenCalled();
+
+      // Danh sách tải lại vẫn giữ khung thu tiền, kể cả khi thông báo đã tự tắt
+      sessions.mockReturnValue(of([{ ...row, status: 'PAYMENT_PENDING',
+        exit_requested_at: '2026-12-13T08:35:00Z' }]));
       vi.advanceTimersByTime(20000);
-      expect(component.paymentSessionId()).toBe(7);
-      expect(component.sessions().length).toBe(1);
+      fixture.detectChanges();
+      expect(el.textContent).toContain('Chờ thu phí');
+      expect(component.pendingExits().map(e => e.id)).toEqual([7]);
       expect(component.recentRfidLogs().map(log => log.action)).toEqual(['OUT', 'IN']);
+
+      confirmPayment.mockReturnValueOnce(of({ success: true, duplicate: false, session_id: 7,
+        total_fee: 10000, status: 'EXITED', card_released: true, command_sent: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      expect(confirmPayment).toHaveBeenCalledExactlyOnceWith({ session_id: 7 });
+      fixture.detectChanges();
+      expect(due()).toBeNull();
+      expect(component.isError()).toBe(false);
+      expect(el.querySelector('.hero')!.textContent).toContain('Đã mở cổng ra');
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps the exit visible with an error when payment fails, and hides it when paid elsewhere', () => {
+    const { fixture, component, messages, confirmPayment } = setup();
+    const el = fixture.nativeElement as HTMLElement;
+    const exit = { session_id: 9, card_uid: 'B1', slot_id: 1, status: 'PAYMENT_PENDING',
+      total_fee: 20000, time_in: '2026-12-13T07:30:00Z', exit_requested_at: '2026-12-13T09:00:00Z' };
+    messages.next({ event: 'PAYMENT_REQUIRED', data: exit });
+    messages.next({ event: 'PAYMENT_REQUIRED', data: { ...exit, session_id: 10, card_uid: 'B2' } });
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.exit-due').length).toBe(2);
+    // Hai xe cùng chờ: Enter không tự thu để tránh mở nhầm xe
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(confirmPayment).not.toHaveBeenCalled();
+
+    confirmPayment.mockReturnValueOnce(throwError(() => ({ status: 409, error: { detail: 'Phí không hợp lệ' } })));
+    el.querySelector<HTMLButtonElement>('.exit-due .btn-pay')!.click();
+    fixture.detectChanges();
+    expect(el.querySelector('.exit-error')!.textContent).toContain('Phí không hợp lệ');
+    expect(component.pendingExits().length).toBe(2);
+
+    messages.next({ event: 'PAYMENT_CONFIRMED', data: { session_id: 9 } });
+    fixture.detectChanges();
+    expect(component.pendingExits().map(e => e.id)).toEqual([10]);
+    expect(el.querySelector('.exit-error')).toBeNull();
   });
 
   it('sends the selected target to staff, preserves it on denial and clears it after issuance', () => {
